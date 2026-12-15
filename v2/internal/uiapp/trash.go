@@ -46,7 +46,7 @@ func (a *AppState) renderTrashView() {
 					ui.Dynamic(func() {
 						_ = a.libraryRev.Get()
 						_ = a.trashContents.Get()
-						avail := a.ctx.Size().Get().Width - float32(a.sidebarWidth.Get()) - 42
+						avail := a.ctx.Size().Get().Width - a.EffectiveSidebarWidth() - 37
 						cols := max(1, int((avail+16)/(max(float32(a.tileSize.Get()), 120)+16)))
 						w := (avail+16)/float32(cols) - 16
 						for _, it := range a.trashItems {

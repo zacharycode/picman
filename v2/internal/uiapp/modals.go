@@ -12,13 +12,13 @@ import (
 )
 
 func (a *AppState) renderModals() {
-	// Right-slide Settings Drawer matching original Picman SettingsPanel.tsx (sp-panel)
+	// Centered Sooty / Atlas-style macOS Preferences Window (⌘,)
 	ui.Show(func() bool { return a.activeModal.Get() == ModalSettings }, func() {
 		ui.ZStack().
-			Style(s.Position(s.Absolute), s.Top(TopBarHeight), s.Left(0), s.Right(0), s.Bottom(0)).
+			Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0), s.Align(s.Center), s.Justify(s.Center)).
 			Children(func() {
 				ui.Box().
-					Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGBA(0, 0, 0, 0.25)), backdropFade).
+					Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGBA(0, 0, 0, 0.28)), backdropFade).
 					OnClick(func() { a.activeModal.Set(ModalNone) })
 				a.renderSettingsDrawer()
 			})
@@ -143,13 +143,20 @@ func (a *AppState) closeDialog() {
 	}
 }
 func (a *AppState) themeBtn(label, pref string) {
+	isActive := func() bool { return a.themePref.Get() == pref }
 	ui.Box().Label(label).
-		Style(s.Grow(1), s.Height(28), s.Radius(5), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).
+		Style(s.Width(0), s.Grow(1), s.Height(24), s.Radius(5), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), hoverFade).
 		Style(s.Background(func() s.Color {
-			if a.themePref.Get() == pref {
-				return a.tokens().Text
+			if isActive() {
+				return a.tokens().Surface
 			}
-			return a.tokens().Hover
+			return s.Color{}
+		})).
+		Style(s.Shadow(func() s.BoxShadow {
+			if isActive() {
+				return s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(0, 0, 0, 0.10)}
+			}
+			return s.BoxShadow{}
 		})).
 		OnClick(func() {
 			a.themePref.Set(pref)
@@ -157,11 +164,16 @@ func (a *AppState) themeBtn(label, pref string) {
 			a.ScheduleSavePrefs()
 		}).
 		Children(func() {
-			ui.Text(label).Style(s.FontSize(12), s.TextColor(func() s.Color {
-				if a.themePref.Get() == pref {
-					return a.tokens().Bg
+			ui.Text(label).Style(s.FontSize(11.5), s.FontWeight(func() s.Weight {
+				if isActive() {
+					return s.Weight(500)
 				}
-				return a.tokens().Text
+				return s.Weight(400)
+			}), s.TextColor(func() s.Color {
+				if isActive() {
+					return a.tokens().TextStrong
+				}
+				return a.tokens().Text2
 			}))
 		})
 }

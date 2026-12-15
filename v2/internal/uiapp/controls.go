@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"slices"
 	"strings"
+	"time"
 )
 
 func (a *AppState) resizer(label string, value *ui.Signal[float64], vertical, reverse bool) {
@@ -112,23 +113,121 @@ func rule() {
 	ui.Box().Style(s.Width(s.Fill), s.Height(1), s.NoShrink(true), s.Background(s.Palette.Border))
 }
 
+// sizeSlider renders an Apple macOS-native precision density slider:
+// thin 3px track with active fill, crisp white elevated knob with hairline ring,
+// click-to-jump, smooth drag, and double-click to reset to default 150px.
 func (a *AppState) sizeSlider() {
 	var pressed bool
-	el := ui.Box().Label("缩略图大小").Style(s.Width(88), s.Height(20), s.Cursor(s.CursorPointer)).Draw(func(p *ui.Painter, r ui.Rect) {
-		tok := a.tokens()
-		p.Fill(ui.Rect{X: r.X, Y: r.Y + 9, W: r.W, H: 2}, tok.BorderHi, 1)
-		x := float32((a.tileSize.Get()-90)/150) * (r.W - 13)
-		p.Fill(ui.Rect{X: r.X + x, Y: r.Y + 3.5, W: 13, H: 13}, tok.Text, 6.5)
-	}).OnPointer(func(e ui.PointerEvent) {
-		if e.Kind == ui.PointerPress {
-			pressed = true
-		}
-		if e.Kind == ui.PointerRelease {
-			pressed = false
-		}
-		if pressed {
-			a.tileSize.Set(float64(int(max(90, min(240, 90+2*(e.X-6.5))))))
-		}
-	})
+	var hovered bool
+	var lastPress time.Time
+	const (
+		minSize  = 90.0
+		maxSize  = 240.0
+		defSize  = 150.0
+		sliderW  = float32(92)
+		knobIdle = float32(11.5)
+		knobHot  = float32(12.5)
+	)
+	var el ui.Element
+	el = ui.Box().
+		Label("缩略图大小").
+		Tooltip("拖动调节网格密度（双击重置）").
+		Style(s.Width(sliderW), s.Height(20), s.Cursor(s.CursorPointer)).
+		OnHover(func(in bool) {
+			hovered = in
+			el.Repaint()
+		}).
+		Draw(func(p *ui.Painter, r ui.Rect) {
+			tok := a.tokens()
+			dark := a.ctx != nil && a.ctx.Theme() != nil && a.ctx.Theme().Dark
+			t := float32((a.tileSize.Get() - minSize) / (maxSize - minSize))
+			if t < 0 {
+				t = 0
+			} else if t > 1 {
+				t = 1
+			}
+
+			knobD := knobIdle
+			if hovered || pressed {
+				knobD = knobHot
+			}
+			halfK := knobD / 2
+			trackL := r.X + 6
+			trackW := r.W - 12
+			trackY := r.Y + (r.H-3)/2
+			knobCX := trackL + t*trackW
+
+			// Base track rail
+			railCol := s.RGBA(0, 0, 0, 0.11)
+			if dark {
+				railCol = s.RGBA(255, 255, 255, 0.14)
+			}
+			p.Fill(ui.Rect{X: trackL, Y: trackY, W: trackW, H: 3}, railCol, 1.5)
+
+			// Active filled segment on left of knob
+			fillCol := tok.Muted
+			if pressed {
+				fillCol = tok.Accent
+			} else if hovered {
+				fillCol = tok.Text2
+			}
+			if fillW := knobCX - trackL; fillW > 1 {
+				p.Fill(ui.Rect{X: trackL, Y: trackY, W: fillW, H: 3}, fillCol, 1.5)
+			}
+
+			// Native macOS elevated white circular knob with soft drop shadow + crisp 1px ring
+			knobRect := ui.Rect{X: knobCX - halfK, Y: r.Y + (r.H-knobD)/2, W: knobD, H: knobD}
+			p.Fill(ui.Rect{X: knobRect.X, Y: knobRect.Y + 0.8, W: knobRect.W, H: knobRect.H}, s.RGBA(0, 0, 0, 0.14), halfK)
+			ringCol := s.RGBA(0, 0, 0, 0.22)
+			if pressed {
+				ringCol = tok.Accent
+			} else if dark {
+				ringCol = s.RGBA(0, 0, 0, 0.40)
+			}
+			p.Fill(ui.Rect{X: knobRect.X - 0.75, Y: knobRect.Y - 0.75, W: knobRect.W + 1.5, H: knobRect.H + 1.5}, ringCol, halfK+0.75)
+			knobFill := s.Hex("#FFFFFF")
+			if dark {
+				knobFill = s.Hex("#F2F2F7")
+			}
+			p.Fill(knobRect, knobFill, halfK)
+		}).
+		OnPointer(func(e ui.PointerEvent) {
+			updateFromX := func(ex float32) {
+				frac := float64((ex - 6) / (sliderW - 12))
+				if frac < 0 {
+					frac = 0
+				} else if frac > 1 {
+					frac = 1
+				}
+				val := float64(int(minSize + frac*(maxSize-minSize) + 0.5))
+				a.tileSize.Set(val)
+			}
+			switch e.Kind {
+			case ui.PointerPress:
+				now := time.Now()
+				if now.Sub(lastPress) < 320*time.Millisecond {
+					a.tileSize.Set(defSize)
+					a.ScheduleSavePrefs()
+					lastPress = time.Time{}
+					pressed = false
+					el.Repaint()
+					return
+				}
+				lastPress = now
+				pressed = true
+				updateFromX(e.X)
+				el.Repaint()
+			case ui.PointerMove:
+				if pressed {
+					updateFromX(e.X)
+				}
+			case ui.PointerRelease, ui.PointerCancel:
+				if pressed {
+					pressed = false
+					a.ScheduleSavePrefs()
+					el.Repaint()
+				}
+			}
+		})
 	ui.Effect(func() { _ = a.tileSize.Get(); _ = a.themePref.Get(); el.Repaint() })
 }

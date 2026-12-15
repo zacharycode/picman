@@ -37,6 +37,7 @@ func (a *AppState) View() {
 		_ = a.searchQuery.Get()
 		_ = a.colorIndex.Get()
 		_ = a.colorMinShare.Get()
+		_ = a.customColorHex.Get()
 		_ = a.sortField.Get()
 		_ = a.sortDesc.Get()
 		return true
@@ -48,9 +49,10 @@ func (a *AppState) View() {
 			a.closeDialog()
 			return
 		}
-		if a.filterOpen.Peek() || a.sortOpen.Peek() {
+		if a.filterOpen.Peek() || a.sortOpen.Peek() || a.libraryMenuOpen.Peek() {
 			a.filterOpen.Set(false)
 			a.sortOpen.Set(false)
+			a.libraryMenuOpen.Set(false)
 			return
 		}
 		if a.lightbox.IsOpen() {
@@ -63,6 +65,17 @@ func (a *AppState) View() {
 			return
 		}
 		a.ClearSelection()
+	})
+
+	// ⌘F focuses the unified topbar search input immediately
+	ui.Shortcut(ui.Cmd, ui.KeyF, func() {
+		if a.activeModal.Peek() != ModalNone || a.lightbox.IsOpen() {
+			return
+		}
+		if a.navSection.Peek() == NavTrash {
+			a.navSection.Set(NavLibrary)
+		}
+		a.searchInputEl.Focus()
 	})
 
 	ui.Shortcut(0, ui.KeySpace, func() {
@@ -202,24 +215,61 @@ func (a *AppState) View() {
 			a.AdjustThumbSize(-10)
 		}
 	})
-	for _, key := range []ui.Key{ui.Key0, ui.KeyMinus, ui.KeyEqual} {
-		ui.Shortcut(0, key, func() {
+	for _, key := range []ui.Key{ui.Key0, ui.Key1, ui.KeyMinus, ui.KeyEqual, ui.KeyF, ui.KeyB} {
+		k := key
+		ui.Shortcut(0, k, func() {
 			if a.activeModal.Peek() != ModalNone || a.ctx.FocusTakesText() || !a.lightbox.IsOpen() {
 				return
 			}
-			switch key {
+			switch k {
 			case ui.Key0:
 				a.lightbox.ResetZoom()
+			case ui.Key1:
+				a.lightbox.ToggleActualSize()
 			case ui.KeyMinus:
 				a.lightbox.ZoomBy(.8)
 			case ui.KeyEqual:
 				a.lightbox.ZoomBy(1.25)
+			case ui.KeyF:
+				a.ToggleFavoriteSelected()
+			case ui.KeyB:
+				a.lightbox.CycleBackdrop()
 			}
 		})
 	}
+	// ⌘\ toggles the full-height Sooty-style sidebar; ⌘I toggles Inspector (works in Lightbox too!); ⌘, opens Settings
+	ui.Shortcut(ui.Cmd, ui.KeyBackslash, func() {
+		if a.activeModal.Peek() == ModalNone && !a.lightbox.IsOpen() {
+			a.ToggleSidebar()
+		}
+	})
+	ui.Shortcut(ui.Cmd, ui.KeyI, func() {
+		if a.ctx.FocusTakesText() || a.activeModal.Peek() != ModalNone {
+			return
+		}
+		if a.lightbox.IsOpen() {
+			a.lightbox.ToggleInspector()
+		} else {
+			a.ToggleInspector()
+		}
+	})
+	ui.Shortcut(ui.Cmd, ui.KeyComma, func() {
+		if a.lightbox.IsOpen() {
+			return
+		}
+		if a.activeModal.Peek() == ModalSettings {
+			a.activeModal.Set(ModalNone)
+		} else {
+			a.OpenSettings()
+		}
+	})
+
 	ui.Shortcut(ui.Cmd, ui.Key0, func() {
 		if a.lightbox.IsOpen() {
 			a.lightbox.ResetZoom()
+		} else if a.activeModal.Peek() == ModalNone {
+			a.tileSize.Set(150)
+			a.ScheduleSavePrefs()
 		}
 	})
 
@@ -229,36 +279,43 @@ func (a *AppState) View() {
 		// Static token values (including all painter icons) must be read again
 		// when the user changes appearance or macOS switches day/night mode.
 		ui.DynamicOn(func() bool { return a.ctx.Theme().Dark }, func(_ bool) {
-			// Two-row original app-shell: 38px global-bar + main-area
-			ui.Column().Style(fill).Children(func() {
-				a.renderGlobalTopBar()
-
-				ui.Row().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip)).Children(func() {
+			// Full-height macOS / Sooty split layout:
+			// Left: Full-height Sidebar (traffic lights sit cleanly at top of sidebar!)
+			// Right: 44px Unified Main Toolbar + (Center Gallery + Footer Density Bar | Inspector)
+			ui.Row().Style(fill, s.Align(s.Stretch), s.Overflow(s.Clip)).Children(func() {
+				ui.Show(a.sidebarOpen, func() {
 					a.renderSidebar()
 					a.resizer("调整左侧栏宽度", a.sidebarWidth, false, false)
+				})
 
-					// Center Workspace
-					ui.ZStack().Style(s.Grow(1), s.Height(s.Fill), s.Background(func() s.Color { return a.tokens().Bg }), s.Overflow(s.Clip)).Children(func() {
-						ui.Show(func() bool { return a.navSection.Get() != NavTrash }, func() {
-							ui.Column().Style(fill).Children(func() {
-								a.renderViewToolbar()
-								a.renderTagBar()
-								a.renderMultiSelectBar()
-								a.gallery.Render()
-								a.renderStatusBar()
+				ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+					a.renderUnifiedTopBar()
+
+					ui.Row().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip)).Children(func() {
+						// Center Workspace
+						ui.ZStack().Style(s.Grow(1), s.Height(s.Fill), s.Background(func() s.Color { return a.tokens().Bg }), s.Overflow(s.Clip)).Children(func() {
+							ui.Show(func() bool { return a.navSection.Get() != NavTrash }, func() {
+								ui.Column().Style(fill).Children(func() {
+									a.renderActiveFilterBar()
+									a.renderMultiSelectBar()
+									a.gallery.Render()
+									a.renderStatusBar()
+								})
 							})
-							a.renderSortAndFilterPopovers()
+
+							ui.Show(func() bool { return a.navSection.Get() == NavTrash }, func() {
+								a.renderTrashView()
+							})
 						})
 
-						ui.Show(func() bool { return a.navSection.Get() == NavTrash }, func() {
-							a.renderTrashView()
-						})
+						ui.Show(func() bool { return a.navSection.Get() != NavTrash }, func() { a.renderInspector() })
 					})
-
-					ui.Show(func() bool { return a.navSection.Get() != NavTrash }, func() { a.renderInspector() })
 				})
 			})
 
+			// Floating window-level popovers (Sort, Filter, Library Switcher)
+			a.renderSortAndFilterPopovers()
+			a.renderLibrarySwitcherPopover()
 		})
 		// Hero Shared-Element Lightbox overlay
 		a.lightbox.Render()

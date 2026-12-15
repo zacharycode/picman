@@ -43,7 +43,7 @@ type AppSettings struct {
 func DefaultAppSettings() AppSettings {
 	insp := true
 	coll := true
-	caps := true
+	caps := false
 	return AppSettings{
 		Version:           1,
 		ActiveFolder:      "/",

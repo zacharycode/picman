@@ -56,17 +56,48 @@ func TestNativePages(t *testing.T) {
 		v.Advance(35 * time.Millisecond)
 	}
 	shot("base")
-	before := v.Image().RGBAAt(315, 170)
-	v.MoveTo(ui.Point{X: 320, Y: 192})
-	v.MoveTo(ui.Point{X: 330, Y: 192})
+	tile0, ok := a.gallery.TileWindowRect(0)
+	if !ok {
+		t.Fatal("tile 0 rect unavailable")
+	}
+	v.MoveTo(tile0.Center())
+	v.MoveTo(ui.Point{X: tile0.Center().X + 6, Y: tile0.Center().Y})
 	shot("hover")
-	if px := v.Image().RGBAAt(315, 170); px.R >= before.R-12 || a.gallery.hoveredVis != 0 {
-		t.Fatalf("hover overlay before=%v after=%v index=%d", before, px, a.gallery.hoveredVis)
+	if a.gallery.hoveredVis != 0 {
+		t.Fatalf("expected hover on tile 0, got index=%d", a.gallery.hoveredVis)
 	}
 	v.MoveTo(ui.Point{X: 1110, Y: 150})
 	v.Advance(40 * time.Millisecond)
 	if a.gallery.hoveredVis != -1 {
 		t.Fatal("hover state persisted on exit")
+	}
+	// Verify Pure Gallery Mode toggle + Library Switcher popover
+	wasCaptions := a.showCaptions.Peek()
+	click("显示/隐藏文件名与角标")
+	if a.showCaptions.Peek() == wasCaptions {
+		t.Fatal("pure gallery mode toggle did not change showCaptions")
+	}
+	shot("captions")
+	click("显示/隐藏文件名与角标")
+	click("切换资源库")
+	if !a.libraryMenuOpen.Peek() {
+		t.Fatal("library switcher did not open")
+	}
+	shot("switcher")
+	v.Key(0, ui.KeyEscape)
+	v.Advance(32 * time.Millisecond)
+	if a.libraryMenuOpen.Peek() {
+		t.Fatal("library switcher did not close on Escape")
+	}
+	// Verify full-height sidebar collapse & expand (Sooty-style)
+	click("显示/隐藏左侧栏 (⌘\\)")
+	if a.sidebarOpen.Peek() {
+		t.Fatal("sidebar did not collapse")
+	}
+	shot("collapsed")
+	click("显示/隐藏左侧栏 (⌘\\)")
+	if !a.sidebarOpen.Peek() {
+		t.Fatal("sidebar did not expand")
 	}
 	r, _ := a.PrimaryAsset()
 	if len(a.visibleIdx) != 6 || r == nil || r.Name != "navigation-home.png" {
@@ -84,15 +115,24 @@ func TestNativePages(t *testing.T) {
 			shot(string(item.mode))
 		}
 	}
+	// Verify long library name truncates cleanly without overlapping icons
+	origName := a.catalog.Name
+	a.catalog.Name = "2026-超长设计素材灵感集合-DesignAssets-Collection"
+	a.libraryRev.Update(func(v uint64) uint64 { return v + 1 })
+	shot("longname")
+	a.catalog.Name = origName
+	a.libraryRev.Update(func(v uint64) uint64 { return v + 1 })
+
 	click("偏好设置")
 	if a.activeModal.Peek() != ModalSettings {
 		t.Fatal("settings not opened")
 	}
 	shot("settings")
-	for i, delta := range []float32{585, 355, 540} {
-		v.Scroll(ui.Point{X: 1210, Y: 330}, 0, delta)
-		shot([]string{"cache", "general", "structure"}[i])
-	}
+	click("设置-资源库")
+	shot("settings-lib")
+	click("设置-识别与关于")
+	shot("settings-about")
+	click("设置-通用")
 	v.Key(0, ui.KeyEscape)
 	v.Advance(time.Millisecond * 30)
 	if a.activeModal.Peek() != ModalNone {
@@ -122,7 +162,7 @@ func TestNativePages(t *testing.T) {
 	if len(a.visibleIdx) != 2 {
 		t.Fatalf("folder %d", len(a.visibleIdx))
 	}
-	click("DesignAssets")
+	click("全部素材")
 	v.Key(ui.Cmd, ui.KeyA)
 	shot("multi")
 	if len(a.selectedSet) != 6 {
@@ -141,9 +181,18 @@ func TestNativePages(t *testing.T) {
 		t.Fatalf("open progress %.4f", a.lightbox.prog.Peek())
 	}
 	shot("lightbox")
-	if a.lightbox.stageRect.W < 390 || v.Image().RGBAAt(120, 100).R > 110 {
-		t.Fatalf("stale lightbox frame %v", a.lightbox.stageRect)
+	if a.lightbox.stageRect.W < 390 || v.Image().RGBAAt(40, 100).R < 220 {
+		t.Fatalf("stale lightbox frame %v bg=%v", a.lightbox.stageRect, v.Image().RGBAAt(40, 100))
 	}
+	click("详情信息栏 (⌘I)")
+	if !a.lightbox.inspectorOpen.Peek() {
+		t.Fatal("lightbox detail inspector did not open")
+	}
+	shot("lightbox-inspector")
+	click("深色背景 (B)")
+	shot("lightbox-dark")
+	click("深色背景 (B)")
+	click("详情信息栏 (⌘I)")
 	click("下一张")
 	click("放大")
 	if a.lightbox.visPos.Peek() != 2 || a.lightbox.zoom.Target() <= 1 {
@@ -204,8 +253,7 @@ func TestNativePages(t *testing.T) {
 	}
 	for _, pref := range []string{"深色", "浅色"} {
 		click("偏好设置")
-		v.Scroll(ui.Point{X: 1000, Y: 305}, 0, 955)
-		v.Advance(300 * time.Millisecond)
+		click("设置-通用")
 		click(pref)
 		v.Advance(150 * time.Millisecond)
 		if (pref == "深色") != a.ctx.Theme().Dark {
@@ -507,9 +555,14 @@ func TestNativeRecoveryAndShortcuts(t *testing.T) {
 	defer v.Close()
 	a.openedLibrary()
 	v.Advance(50 * time.Millisecond)
-	if a.activeModal.Peek() != ModalPrompt {
-		t.Fatal("expected initial thumbnail prompt")
+	// P0: opening a library never interrupts the user with a blocking ModalPrompt!
+	if a.activeModal.Peek() != ModalNone {
+		t.Fatalf("expected silent auto-thumbnailing without blocking modal, got %q", a.activeModal.Peek())
 	}
+	// Verify folder selection modal still works when triggered explicitly
+	a.selectFolders(true)
+	a.activeModal.Set(ModalPrompt)
+	v.Advance(40 * time.Millisecond)
 	if err := v.Click("选择文件夹 /B"); err != nil {
 		t.Fatal(err)
 	}

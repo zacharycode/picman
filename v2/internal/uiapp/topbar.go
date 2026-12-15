@@ -11,103 +11,140 @@ import (
 	"picman/internal/protocol"
 )
 
-// renderGlobalTopBar follows Picman v0.1.97 TopBar.tsx:
-// 38px full-width toolbar with macOS inset traffic lights on left, drag region across middle,
-// and Inspector Toggle + Settings icon buttons on far right.
-func (a *AppState) renderGlobalTopBar() {
+// renderUnifiedTopBar renders the sleek 44px Sooty-style toolbar spanning ONLY the main canvas
+// + Inspector (the full-height sidebar owns the traffic lights on the left; when collapsed,
+// this bar dynamically pads for traffic lights and reveals the sidebar expand toggle).
+func (a *AppState) renderUnifiedTopBar() {
 	ui.Row().
 		Style(
 			s.Width(s.Fill),
 			s.Height(TopBarHeight),
 			s.NoShrink(true),
-			s.Padding(0, 12, 0, 76),
 			s.Align(s.Center),
-			s.Gap(4),
+			s.Gap(10),
 			s.Background(func() s.Color { return a.tokens().Toolbar }),
 			s.BorderWidth(0, 0, 1, 0),
 			s.BorderColor(func() s.Color { return a.tokens().Border }),
 		).
+		Style(s.PaddingLeft(func() float32 {
+			if a.sidebarOpen.Get() {
+				return 8 // + 6px breadcrumb padding = exact 14px gallery left rail!
+			}
+			return 78
+		}), s.PaddingRight(14)).
 		DragWindow().
 		Children(func() {
+			// When sidebar is collapsed, show native sidebar.left toggle right next to traffic lights
+			ui.Show(func() bool { return !a.sidebarOpen.Get() }, func() {
+				a.IconBtn("sidebar.left", "◧", "显示/隐藏左侧栏 (⌘\\)", nil, a.ToggleSidebar).Style(s.Width(26), s.Height(26))
+			})
+
+			// Current location title / breadcrumb (clickable to jump back to 全部素材)
+			ui.Box().
+				Style(s.Padding(4, 6), s.Radius(6), s.Cursor(s.CursorPointer), s.Hover(s.Background(a.tokens().Hover)), hoverFade, s.MaxWidth(180), s.MinWidth(0), s.Overflow(s.Clip)).
+				OnClick(func() {
+					a.navSection.Set(NavLibrary)
+					a.activeFolder.Set("/")
+					a.ScheduleSavePrefs()
+				}).
+				Children(func() {
+					ui.Text(func() string {
+						_ = a.libraryRev.Get()
+						switch a.navSection.Get() {
+						case NavTrash:
+							return "回收站"
+						case NavFavorites:
+							return "已收藏"
+						}
+						if a.catalog == nil {
+							return "Picman"
+						}
+						f := a.activeFolder.Get()
+						if f == "" || f == "/" {
+							return "全部素材"
+						}
+						return strings.TrimPrefix(f, "/")
+					}).Style(
+						s.FontSize(13.5),
+						s.FontWeight(s.Weight(600)),
+						s.TextColor(a.tokens().TextStrong),
+						s.SingleLine(true),
+					)
+				})
+
+			// Recessed Sooty-style search pill (native macOS Chinese IME + ⌘F focus)
+			ui.Row().
+				Style(
+					s.Grow(1),
+					s.MinWidth(140),
+					s.MaxWidth(310),
+					s.Align(s.Center),
+					s.Height(28),
+					s.Gap(6),
+					s.Padding(0, 10),
+					s.Radius(14),
+					s.BorderWidth(1),
+					s.BorderColor(func() s.Color { return a.tokens().Border }),
+					s.Background(func() s.Color { return a.tokens().SearchBg }),
+				).
+				Children(func() {
+					RenderSymbol("magnifyingglass", 13, a.tokens().Muted, "")
+					a.searchInputEl = ui.TextInput(a.searchQuery).
+						Placeholder("搜索素材 (⌘F)").
+						Label("搜索素材").
+						Style(s.MinWidth(0), s.Width(0), s.Grow(1), s.FontSize(12), s.Height(24), s.Padding(0, 2), s.BorderWidth(0), s.Background(func() s.Color { return a.tokens().SearchBg }))
+					ui.Show(func() bool { return a.searchQuery.Get() != "" }, func() {
+						a.IconBtn("X", "", "清除搜索", nil, func() { a.searchQuery.Set("") }).Style(s.Width(16), s.Height(16))
+					})
+				})
+
 			ui.Spacer()
-			a.IconBtn("sidebar.right", "◧", "显示/隐藏右侧信息栏", func() bool {
-				return a.inspectorOpen.Get()
-			}, a.ToggleInspector)
-			a.IconBtn("slider.horizontal.3", "⚙", "偏好设置", func() bool {
-				return a.activeModal.Get() == ModalSettings
-			}, func() {
-				if a.activeModal.Peek() == ModalSettings {
-					a.activeModal.Set(ModalNone)
-				} else {
-					a.OpenSettings()
-				}
-			})
-		})
-}
 
-// renderViewToolbar follows Picman v0.1.97 LibraryView.tsx .view-toolbar:
-// Breadcrumb | Search input | [- Slider 90..240 +] | Spacer | Sort / Filter / Refresh | Adaptive / Masonry / List
-func (a *AppState) renderViewToolbar() {
-	ui.Row().
-		Style(
-			s.Width(s.Fill),
-			s.Height(39),
-			s.NoShrink(true),
-			s.Padding(0, 10), s.Align(s.Center), s.Gap(12),
-			s.Background(func() s.Color { return a.tokens().Bg }),
-			s.BorderWidth(0, 0, 1, 0),
-			s.BorderColor(func() s.Color { return a.tokens().Border }),
-		).
-		Children(func() {
-			// Breadcrumb path
-			ui.Text(func() string {
-				_ = a.libraryRev.Get()
-				if a.catalog == nil {
-					return "Picman"
-				}
-				f := a.activeFolder.Get()
-				if f == "" || f == "/" {
-					return a.catalog.Name
-				}
-				return strings.TrimPrefix(f, "/")
-			}).Style(
-				s.FontSize(13),
-				s.FontWeight(s.Weight(600)),
-				s.NoWrap(true),
-				s.Ellipsis("…"),
-				s.Width(0), s.MinWidth(0), s.Grow(2),
-			)
+			// Group 1: macOS Segmented View Mode Pill + Pure/Caption Mode Toggle
+			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+				tok := a.tokens()
+				ui.Row().
+					Style(
+						s.Height(26),
+						s.Padding(2),
+						s.Gap(1),
+						s.Align(s.Center),
+						s.Radius(7),
+						s.Background(tok.Surface2),
+						s.BorderWidth(1),
+						s.BorderColor(tok.Border),
+					).
+					Children(func() {
+						a.segmentedViewBtn("square.grid.2x2", "自适应视图", ViewAdaptive)
+						a.segmentedViewBtn("rectangle.split.3x1", "瀑布流视图", ViewMasonry)
+						a.segmentedViewBtn("list.bullet", "列表视图", ViewList)
+					})
 
-			// Search box (native macOS Chinese IME)
-			ui.Row().Style(s.Width(0), s.MinWidth(0), s.Grow(3), s.Align(s.Center), s.Height(30), s.Gap(5), s.Padding(0, 12), s.Radius(15), s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong), s.Background(s.Palette.Surface)).Children(func() {
-				RenderSymbol("magnifyingglass", 13, s.Palette.TextMuted, "")
-				ui.TextInput(a.searchQuery).Placeholder("搜索素材").Label("搜索素材").Style(s.MinWidth(0), s.Width(0), s.Grow(1), s.FontSize(12), s.Height(26), s.Padding(0, 4), s.BorderWidth(0), s.Background(s.Color{}))
-				ui.Show(func() bool { return a.searchQuery.Get() != "" }, func() { a.IconBtn("X", "", "清除搜索", nil, func() { a.searchQuery.Set("") }).Style(s.Width(16)) })
+				a.IconBtn("Type", "字", "显示/隐藏文件名与角标", func() bool {
+					return a.showCaptions.Get()
+				}, a.ToggleShowCaptions).Style(s.Width(26), s.Height(26), s.Radius(6))
 			})
 
-			// Thumbnail size slider with - / + steppers (exact 90..240 range)
-			ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
-				a.IconBtn("minus.magnifyingglass", "−", "缩小缩略图", nil, func() { a.AdjustThumbSize(-10) }).Style(s.Width(21))
-				a.sizeSlider()
-				a.IconBtn("plus.magnifyingglass", "+", "放大缩略图", nil, func() { a.AdjustThumbSize(10) }).Style(s.Width(21))
-			})
+			ui.Box().Style(s.Width(1), s.Height(14), s.Background(func() s.Color { return a.tokens().BorderHi }))
 
-			// Action Group 1: Sort / Filter / Refresh
+			// Group 2: Sort / Filter / Refresh
 			ui.Row().Style(s.Align(s.Center), s.Gap(2)).Children(func() {
 				a.IconBtn("arrow.up.arrow.down", "↕", "排序", func() bool {
 					return a.sortOpen.Get()
 				}, func() {
 					a.filterOpen.Set(false)
+					a.libraryMenuOpen.Set(false)
 					a.sortOpen.Update(func(v bool) bool { return !v })
-				})
+				}).Style(s.Width(26), s.Height(26), s.Radius(6))
 
 				a.IconBtn("line.3.horizontal.decrease.circle", "筛选", "筛选", func() bool {
-					return a.filterOpen.Get() || a.activeKind.Get() != "" || a.thumbFilter.Get() != ThumbFilterAll || a.colorIndex.Get() >= 0
+					return a.filterOpen.Get() || a.activeKind.Get() != "" || a.thumbFilter.Get() != ThumbFilterAll || a.colorIndex.Get() >= 0 || a.customColorHex.Get() != "" || a.navSection.Get() == NavFavorites
 				}, func() {
 					a.sortOpen.Set(false)
+					a.libraryMenuOpen.Set(false)
 					a.advancedFilter = false
 					a.filterOpen.Update(func(v bool) bool { return !v })
-				}).ContextMenu(func(m *ui.Menu) {
+				}).Style(s.Width(26), s.Height(26), s.Radius(6)).ContextMenu(func(m *ui.Menu) {
 					m.Item("按主色筛选").OnClick(func() { a.filterOpen.Set(false); a.advancedFilter = true; a.filterOpen.Set(true) })
 					m.Item("仅看收藏").OnClick(func() {
 						if a.navSection.Peek() == NavFavorites {
@@ -116,74 +153,153 @@ func (a *AppState) renderViewToolbar() {
 							a.navSection.Set(NavFavorites)
 						}
 					})
-					m.Item("重置筛选").OnClick(func() {
-						a.navSection.Set(NavLibrary)
-						a.activeKind.Set("")
-						a.thumbFilter.Set(ThumbFilterAll)
-						a.colorIndex.Set(-1)
-					})
+					m.Item("重置筛选").OnClick(a.ClearAllFilters)
 				})
 
 				a.IconBtn("arrow.clockwise", "↻", "刷新资源库", nil, func() {
 					a.RescanCurrentLibrary()
 					a.Toast("正在刷新资源库…")
-				})
+				}).Style(s.Width(26), s.Height(26), s.Radius(6))
 			})
 
-			// Vertical hairline separator
-			ui.Box().Style(s.Width(1), s.Height(16), s.Background(func() s.Color { return a.tokens().BorderHi }))
+			ui.Box().Style(s.Width(1), s.Height(14), s.Background(func() s.Color { return a.tokens().BorderHi }))
 
-			// Action Group 2: Adaptive / Masonry / List view mode buttons
+			// Group 3: Inspector & Settings
 			ui.Row().Style(s.Align(s.Center), s.Gap(2)).Children(func() {
-				a.IconBtn("square.grid.2x2", "网格", "自适应视图", func() bool {
-					return a.viewMode.Get() == ViewAdaptive
-				}, func() { a.SetViewMode(ViewAdaptive) })
+				a.IconBtn("sidebar.right", "◧", "显示/隐藏右侧信息栏", func() bool {
+					return a.inspectorOpen.Get()
+				}, a.ToggleInspector).Style(s.Width(26), s.Height(26), s.Radius(6))
 
-				a.IconBtn("rectangle.split.3x1", "瀑布", "瀑布流视图", func() bool {
-					return a.viewMode.Get() == ViewMasonry
-				}, func() { a.SetViewMode(ViewMasonry) })
-
-				a.IconBtn("list.bullet", "列表", "列表视图", func() bool {
-					return a.viewMode.Get() == ViewList
-				}, func() { a.SetViewMode(ViewList) })
+				a.IconBtn("slider.horizontal.3", "⚙", "偏好设置", func() bool {
+					return a.activeModal.Get() == ModalSettings
+				}, func() {
+					if a.activeModal.Peek() == ModalSettings {
+						a.activeModal.Set(ModalNone)
+					} else {
+						a.OpenSettings()
+					}
+				}).Style(s.Width(26), s.Height(26), s.Radius(6))
 			})
 		})
 }
 
-// renderTagBar mirrors original Picman .tag-bar (height 34px, 全部 + top 10 tags + active filter clear chips).
-func (a *AppState) renderTagBar() {
-	ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Height(39), s.Padding(0, 12), s.Gap(15), s.Align(s.Center), s.Overflow(s.Clip)).Children(func() {
-		ui.Dynamic(func() {
-			_ = a.libraryRev.Get()
-			item := func(tag string) {
-				label := tag
-				if label == "" {
-					label = "全部"
-				}
-				ui.Row().Label("筛选 "+label).Style(s.Align(s.Center), s.Gap(4), s.NoShrink(true), s.Cursor(s.CursorPointer), s.Hover(s.Background(a.tokens().HoverStrong)), hoverFade).OnClick(func() {
-					next := tag
-					if a.activeTag.Peek() == tag {
-						next = ""
-					}
-					a.activeTag.Set(next)
-					a.navSection.Set(NavLibrary)
-				}).Children(func() {
-					ui.Text(label).Style(s.FontSize(12), s.TextColor(func() s.Color {
-						if a.activeTag.Get() == tag {
-							return a.tokens().TextStrong
-						}
-						return a.tokens().Text
-					}))
-					ui.Text("▾").Style(s.FontSize(9), s.TextColor(a.tokens().Muted))
-				})
+func (a *AppState) segmentedViewBtn(iconName, label string, mode ViewMode) {
+	isActive := func() bool { return a.viewMode.Get() == mode }
+	ui.Box().
+		Label(label).
+		Tooltip(label).
+		Style(
+			s.Width(26),
+			s.Height(20),
+			s.Radius(5),
+			s.Cursor(s.CursorPointer),
+			hoverFade,
+		).
+		Style(s.Background(func() s.Color {
+			if isActive() {
+				return a.tokens().Surface
 			}
-			item("")
-			if a.catalog != nil {
-				for _, tag := range a.catalog.Tags[:min(len(a.catalog.Tags), 10)] {
-					item(tag)
-				}
+			return s.Color{}
+		})).
+		Style(s.Shadow(func() s.BoxShadow {
+			if isActive() {
+				return s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(0, 0, 0, 0.10)}
+			}
+			return s.BoxShadow{}
+		})).
+		OnClick(func() { a.SetViewMode(mode) }).
+		Draw(func(p *ui.Painter, r ui.Rect) {
+			tok := a.tokens()
+			col := tok.Text2
+			if isActive() {
+				col = tok.TextStrong
+			}
+			if icon := icons[iconName]; icon != nil {
+				p.Icon(icon, ui.Rect{X: r.X + (r.W-13)/2, Y: r.Y + (r.H-13)/2, W: 13, H: 13}, col)
 			}
 		})
+}
+
+// renderActiveFilterBar replaces the duplicate top tag bar: takes 0px height during normal browsing
+// and smoothly reveals removable filter pills ONLY when a tag, type, color, or favorites filter is active.
+func (a *AppState) renderActiveFilterBar() {
+	hasActiveFilter := func() bool {
+		return a.activeTag.Get() != "" ||
+			a.activeKind.Get() != "" ||
+			a.thumbFilter.Get() != ThumbFilterAll ||
+			a.navSection.Get() == NavFavorites ||
+			a.colorIndex.Get() >= 0 ||
+			a.customColorHex.Get() != ""
+	}
+	ui.Show(hasActiveFilter, func() {
+		tok := a.tokens()
+		ui.Row().
+			Style(
+				s.Width(s.Fill),
+				s.NoShrink(true),
+				s.Height(34),
+				s.Padding(0, 12),
+				s.Gap(8),
+				s.Align(s.Center),
+				s.Background(tok.Bg),
+				s.BorderWidth(0, 0, 1, 0),
+				s.BorderColor(tok.Border),
+				barFade,
+			).
+			Children(func() {
+				chip := func(label string, dot *s.Color, onRemove func()) {
+					ui.Row().
+						Style(
+							s.Height(22),
+							s.Padding(0, 6, 0, 8),
+							s.Gap(5),
+							s.Align(s.Center),
+							s.Radius(11),
+							s.Background(tok.Surface2),
+							s.BorderWidth(1),
+							s.BorderColor(tok.BorderHi),
+						).
+						Children(func() {
+							if dot != nil {
+								ui.Box().Style(s.Width(10), s.Height(10), s.Radius(5), s.Background(*dot), s.BorderWidth(0.5), s.BorderColor(s.RGBA(0, 0, 0, 0.2)))
+							}
+							ui.Text(label).Style(s.FontSize(11.5), s.TextColor(tok.Text), s.NoWrap(true))
+							a.IconBtn("X", "", "移除筛选 "+label, nil, onRemove).Style(s.Width(16), s.Height(16))
+						})
+				}
+
+				ui.Dynamic(func() {
+					if a.navSection.Get() == NavFavorites {
+						chip("仅看收藏", nil, func() { a.navSection.Set(NavLibrary) })
+					}
+					if tg := a.activeTag.Get(); tg != "" {
+						chip("标签: "+tg, nil, func() { a.activeTag.Set("") })
+					}
+					if kd := a.activeKind.Get(); kd != "" {
+						chip("类型: "+upperKindLabel(string(kd)), nil, func() { a.activeKind.Set("") })
+					}
+					if tf := a.thumbFilter.Get(); tf != ThumbFilterAll {
+						lbl := "缩略图: 已生成"
+						if tf == ThumbFilterPending {
+							lbl = "缩略图: 待生成"
+						}
+						chip(lbl, nil, func() { a.thumbFilter.Set(ThumbFilterAll) })
+					}
+					if hex := a.customColorHex.Get(); hex != "" {
+						c := s.Hex(hex)
+						chip("主色 "+hex, &c, a.ClearColorFilter)
+					} else if ci := a.colorIndex.Get(); ci >= 0 && ci < len(ColorWall) {
+						sw := ColorWall[ci]
+						c := s.RGB(sw.R, sw.G, sw.B)
+						chip("主色 "+sw.Name, &c, a.ClearColorFilter)
+					}
+				})
+
+				ui.Spacer()
+				ui.Text("清除全部").
+					Style(s.FontSize(11.5), s.TextColor(tok.Text2), s.Padding(2, 6), s.Radius(4), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.Hover)), hoverFade).
+					OnClick(a.ClearAllFilters)
+			})
 	})
 }
 
@@ -211,7 +327,7 @@ func (a *AppState) renderMultiSelectBar() {
 					return fmt.Sprintf("已选择 %d 个素材", len(a.selectedSet))
 				}).Style(s.FontSize(11.5), s.NoWrap(true), s.TextColor(s.Palette.Accent))
 				ui.Show(func() bool {
-					w := a.ctx.Size().Get().Width - float32(a.sidebarWidth.Get())
+					w := a.ctx.Size().Get().Width - a.EffectiveSidebarWidth()
 					if a.inspectorOpen.Get() {
 						w -= float32(a.inspectorWidth.Get())
 					}
@@ -235,24 +351,26 @@ func (a *AppState) renderMultiSelectBar() {
 					if b.label == "调整/压缩" {
 						width = 87
 					}
-					ui.Row().Label(b.label).Style(s.Width(width), s.MinWidth(35), s.Height(24), s.Align(s.Center), s.Justify(s.Center), s.Gap(4), s.BorderColor(col), s.BorderWidth(.6), s.Radius(4), s.Cursor(s.CursorPointer), s.Hover(s.Background(a.tokens().HoverStrong))).OnClick(b.fn).Children(func() {
+					ui.Row().Label(b.label).Style(s.Width(width), s.MinWidth(35), s.Height(24), s.Align(s.Center), s.Justify(s.Center), s.Gap(4), s.BorderColor(col), s.BorderWidth(.6), s.Radius(4), s.Cursor(s.CursorPointer), s.Hover(s.Background(a.tokens().HoverStrong)), hoverFade).OnClick(b.fn).Children(func() {
 						RenderSymbol(b.icon, 13, col, "")
 						ui.Text(b.label).Style(s.FontSize(11.5), s.TextColor(col), s.NoWrap(true))
 					})
 				}
-
 			})
 	})
 }
 
-// renderStatusBar mirrors original Picman .assets-statusbar (height 26px at bottom of center pane).
+// renderStatusBar renders the sleek 34px macOS Finder / Sooty footer inside the center pane:
+// Exact 34px height aligns its top 1px hairline seamlessly with the Sidebar Trash bar!
 func (a *AppState) renderStatusBar() {
 	ui.Row().
 		Style(
 			s.Width(s.Fill),
-			s.Height(26),
+			s.Height(34),
 			s.NoShrink(true),
-			s.Padding(0, 10), s.Align(s.Center), s.Gap(12),
+			s.Padding(0, 14),
+			s.Align(s.Center),
+			s.Gap(10),
 			s.Background(func() s.Color { return a.tokens().Bg }),
 			s.BorderWidth(1, 0, 0, 0),
 			s.BorderColor(func() s.Color { return a.tokens().Border }),
@@ -275,29 +393,46 @@ func (a *AppState) renderStatusBar() {
 
 			ui.Spacer()
 
-			ui.Text(func() string {
-				mode := map[ViewMode]string{ViewList: "列表", ViewMasonry: "瀑布流", ViewAdaptive: "自适应"}[a.viewMode.Get()]
-				if msg := a.statusMsg.Get(); msg != "" {
-					return mode + " · " + msg
-				}
-				return mode
+			ui.Show(func() bool { return a.statusMsg.Get() != "" }, func() {
+				ui.Text(a.statusMsg).Style(s.FontSize(11), s.TextColor(func() s.Color { return a.tokens().Muted }), s.NoWrap(true), s.Ellipsis("…"), s.MaxWidth(240))
+			})
 
-			}).Style(s.FontSize(11), s.TextColor(func() s.Color { return a.tokens().Muted }))
+			// Refined Apple-native precision grid density control tucked cleanly at bottom-right
+			ui.Show(func() bool { return a.viewMode.Get() != ViewList }, func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(2)).Children(func() {
+					a.footerDensityBtn("minus.magnifyingglass", "缩小缩略图 (⌘-)", func() { a.AdjustThumbSize(-10) })
+					a.sizeSlider()
+					a.footerDensityBtn("plus.magnifyingglass", "放大缩略图 (⌘+)", func() { a.AdjustThumbSize(10) })
+				})
+			})
 		})
 }
 
-// renderSortAndFilterPopovers renders right-aligned SortDropdown and FilterPopover below view-toolbar.
+func (a *AppState) footerDensityBtn(iconName, label string, fn func()) {
+	ui.Box().
+		Label(label).
+		Tooltip(label).
+		Style(s.Width(20), s.Height(20), s.Radius(4), s.Cursor(s.CursorPointer), s.Hover(s.Background(a.tokens().Hover)), hoverFade).
+		OnClick(fn).
+		Draw(func(p *ui.Painter, r ui.Rect) {
+			if icon := icons[iconName]; icon != nil {
+				p.Icon(icon, ui.Rect{X: r.X + (r.W-12)/2, Y: r.Y + (r.H-12)/2, W: 12, H: 12}, a.tokens().Muted)
+			}
+		})
+}
+
+// renderSortAndFilterPopovers renders right-aligned SortDropdown and FilterPopover below the unified 44px topbar.
 func (a *AppState) renderSortAndFilterPopovers() {
 	ui.Show(func() bool { return a.sortOpen.Get() || a.filterOpen.Get() }, func() {
-		ui.Box().Style(s.Position(s.Absolute), s.Top(39), s.Left(0), s.Right(0), s.Bottom(0)).OnClick(func() { a.sortOpen.Set(false); a.filterOpen.Set(false) })
+		ui.Box().Style(s.Position(s.Absolute), s.Top(TopBarHeight), s.Left(0), s.Right(0), s.Bottom(0)).OnClick(func() { a.sortOpen.Set(false); a.filterOpen.Set(false) })
 	})
 
-	// Sort Dropdown (matching SortDropdown.tsx)
+	// Sort Dropdown
 	ui.Show(a.sortOpen, func() {
 		ui.Column().
 			Style(
 				s.Position(s.Absolute),
-				s.Top(38), s.Right(162), s.Width(190), s.Shadow(s.BoxShadow{Y: 7, Blur: 16, Color: s.RGBA(0, 0, 0, .28)}),
+				s.Top(TopBarHeight+4), s.Right(130), s.Width(190), s.Shadow(s.BoxShadow{Y: 7, Blur: 16, Color: s.RGBA(0, 0, 0, .22)}),
 				s.Radius(8),
 				s.Padding(6),
 				s.Gap(2),
@@ -345,11 +480,11 @@ func (a *AppState) renderSortAndFilterPopovers() {
 
 	ui.Show(a.filterOpen, func() {
 		tok := a.tokens()
-		ui.Column().Style(s.Position(s.Absolute), s.Top(78), s.Right(8), s.Width(220), s.Padding(12), s.Gap(10), s.BorderWidth(1), s.BorderColor(tok.BorderHi), s.Radius(7), s.Background(tok.Surface2), s.Shadow(s.BoxShadow{Y: 10, Blur: 22, Color: s.RGBA(0, 0, 0, .35)}), popIn).Children(func() {
+		ui.Column().Style(s.Position(s.Absolute), s.Top(TopBarHeight+4), s.Right(100), s.Width(226), s.Padding(12), s.Gap(10), s.BorderWidth(1), s.BorderColor(tok.BorderHi), s.Radius(8), s.Background(tok.Surface), s.Shadow(s.BoxShadow{Y: 10, Blur: 22, Color: s.RGBA(0, 0, 0, .24)}), popIn).Children(func() {
 			line(func() {
 				ui.Text("筛选").Style(s.FontSize(12), s.FontWeight(s.Weight(600)))
 				ui.Spacer()
-				a.IconBtn("X", "", "关闭筛选", nil, func() { a.filterOpen.Set(false) }).Style(s.Height(24), s.Background(tok.Hover))
+				a.IconBtn("X", "", "关闭筛选", nil, func() { a.filterOpen.Set(false) }).Style(s.Height(22), s.Width(22))
 			})
 			if !a.advancedFilter {
 				label := strings.ToUpper(string(a.activeKind.Peek()))
@@ -379,10 +514,11 @@ func (a *AppState) renderSortAndFilterPopovers() {
 						}
 					}
 				})
-				return
+				ui.Divider()
 			}
 
-			ui.Column().Style(s.Gap(5)).Children(func() {
+			// Always include the OKLab color wall directly inside FilterPopover (no hidden right-click needed!)
+			ui.Column().Style(s.Gap(6)).Children(func() {
 				ui.Row().Style(s.Align(s.Center)).Children(func() {
 					ui.Text("按主色筛选").Style(s.FontSize(11), s.TextColor(func() s.Color { return a.tokens().Text2 }))
 					ui.Spacer()
@@ -405,9 +541,10 @@ func (a *AppState) renderSortAndFilterPopovers() {
 								if a.colorIndex.Get() == i {
 									return a.tokens().Accent
 								}
-								return s.RGBA(0, 0, 0, 0.25)
+								return s.RGBA(0, 0, 0, 0.22)
 							})).
 							OnClick(func() {
+								a.customColorHex.Set("")
 								if a.colorIndex.Peek() == i {
 									a.colorIndex.Set(-1)
 								} else {

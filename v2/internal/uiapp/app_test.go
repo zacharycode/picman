@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"picman/internal/library"
 	"picman/internal/protocol"
 )
 
@@ -122,7 +123,45 @@ func TestPicmanV2FullUserFlowHeadless(t *testing.T) {
 		t.Fatalf("expected restored asset, got vis=%d trash=%d", len(app.visibleIdx), len(app.trashItems))
 	}
 
-	// 6. Open right-side Settings Drawer
+	// 6. Verify P0 Pure Gallery Mode default + toggle + OKLab exact swatch color search
+	if app.showCaptions.Peek() {
+		t.Fatalf("expected Pure Gallery Mode (showCaptions=false) by default")
+	}
+	app.ToggleShowCaptions()
+	tester.Advance(32 * time.Millisecond)
+	if !app.showCaptions.Peek() {
+		t.Fatalf("expected showCaptions=true after toggle")
+	}
+	app.ToggleShowCaptions()
+	tester.Advance(32 * time.Millisecond)
+	if app.showCaptions.Peek() {
+		t.Fatalf("expected showCaptions=false after second toggle")
+	}
+	// Populate palettes on the two sample assets and verify OKLab swatch filtering + ClearAllFilters
+	redSw := protocol.ColorSwatch{R: 239, G: 68, B: 68, Share: 0.9}
+	blueSw := protocol.ColorSwatch{R: 59, G: 130, B: 246, Share: 0.9}
+	app.catalog.Assets[0].Palette = []protocol.ColorSwatch{redSw}
+	app.catalog.Assets[0].PaletteOKLab = []library.OKLab{library.RGBToOKLab(redSw.R, redSw.G, redSw.B)}
+	app.catalog.Assets[0].PaletteShares = []float32{redSw.Share}
+	app.catalog.Assets[1].Palette = []protocol.ColorSwatch{blueSw}
+	app.catalog.Assets[1].PaletteOKLab = []library.OKLab{library.RGBToOKLab(blueSw.R, blueSw.G, blueSw.B)}
+	app.catalog.Assets[1].PaletteShares = []float32{blueSw.Share}
+	app.SelectSingle(0)
+	tester.Advance(32 * time.Millisecond)
+	app.FilterByColorSwatch(redSw)
+	tester.Advance(32 * time.Millisecond)
+	if app.customColorHex.Peek() != "#EF4444" || len(app.visibleIdx) != 1 {
+		t.Fatalf("expected OKLab swatch filter #EF4444 -> 1 visible asset, got hex=%q vis=%d",
+			app.customColorHex.Peek(), len(app.visibleIdx))
+	}
+	app.ClearAllFilters()
+	tester.Advance(32 * time.Millisecond)
+	if app.customColorHex.Peek() != "" || len(app.visibleIdx) != 2 {
+		t.Fatalf("expected ClearAllFilters to restore 2 assets, got hex=%q vis=%d",
+			app.customColorHex.Peek(), len(app.visibleIdx))
+	}
+
+	// 7. Open right-side Settings Drawer
 	app.OpenSettings()
 	tester.Advance(32 * time.Millisecond)
 	if app.activeModal.Peek() != ModalSettings {

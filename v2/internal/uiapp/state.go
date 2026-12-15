@@ -103,10 +103,12 @@ type AppState struct {
 	activeTag     *ui.Signal[string]
 	activeKind    *ui.Signal[protocol.AssetKind]
 	thumbFilter   *ui.Signal[ThumbFilterState]
-	searchQuery   *ui.Signal[string]
-	folderSearch  *ui.Signal[string]
-	colorIndex    *ui.Signal[int] // -1 = none, 0..len(ColorWall)-1
-	colorMinShare *ui.Signal[float64]
+	searchQuery    *ui.Signal[string]
+	folderSearch   *ui.Signal[string]
+	colorIndex     *ui.Signal[int] // -1 = none, 0..len(ColorWall)-1
+	colorMinShare  *ui.Signal[float64]
+	customColorHex *ui.Signal[string] // exact swatch HEX when filtering from Inspector palette
+	customColorLab library.OKLab
 
 	viewMode     *ui.Signal[ViewMode]
 	showCaptions *ui.Signal[bool]
@@ -115,12 +117,16 @@ type AppState struct {
 	sortDesc     *ui.Signal[bool]
 	themePref    *ui.Signal[string] // system | light | dark
 
+	sidebarOpen      *ui.Signal[bool]
 	inspectorOpen    *ui.Signal[bool]
 	filterOpen       *ui.Signal[bool]
 	sortOpen         *ui.Signal[bool]
+	libraryMenuOpen  *ui.Signal[bool]
 	folderSearchOpen *ui.Signal[bool]
 	emojiOpen        *ui.Signal[bool]
 	activeModal      *ui.Signal[ActiveModal]
+	settingsTab      *ui.Signal[string] // "general" | "library" | "about"
+	searchInputEl    ui.Element
 
 	// Selection & visible slice
 	visibleIdx  []int
@@ -159,7 +165,7 @@ func NewAppState(initialLibrary string) *AppState {
 	if prefs.InspectorVisible != nil {
 		inspOpen = *prefs.InspectorVisible
 	}
-	showCaps := true
+	showCaps := false
 	if prefs.ShowCaptions != nil {
 		showCaps = *prefs.ShowCaptions
 	}
@@ -207,18 +213,22 @@ func NewAppState(initialLibrary string) *AppState {
 		folderSearch:     ui.NewSignal(""),
 		colorIndex:       ui.NewSignal(-1),
 		colorMinShare:    ui.NewSignal(0.15),
+		customColorHex:   ui.NewSignal(""),
 		viewMode:         ui.NewSignal(vm),
 		showCaptions:     ui.NewSignal(showCaps),
 		tileSize:         ui.NewSignal(thumbSz),
 		sortField:        ui.NewSignal(sf),
 		sortDesc:         ui.NewSignal(prefs.SortDir == "desc"),
 		themePref:        ui.NewSignal(theme),
+		sidebarOpen:      ui.NewSignal(true),
 		inspectorOpen:    ui.NewSignal(inspOpen),
 		filterOpen:       ui.NewSignal(false),
 		sortOpen:         ui.NewSignal(false),
+		libraryMenuOpen:  ui.NewSignal(false),
 		folderSearchOpen: ui.NewSignal(false),
 		emojiOpen:        ui.NewSignal(false),
 		activeModal:      ui.NewSignal(ModalNone),
+		settingsTab:      ui.NewSignal("general"),
 		selectedSet:      make(map[int]bool, 32),
 		primaryVis:       ui.NewSignal(-1),
 		filterMs:         ui.NewSignal(0.0),
@@ -700,7 +710,12 @@ func (a *AppState) RecomputeFilter() {
 		FavoritesOnly: a.navSection.Peek() == NavFavorites,
 		Query:         a.searchQuery.Peek(),
 	}
-	if ci := a.colorIndex.Peek(); ci >= 0 && ci < len(ColorWall) {
+	if hex := a.customColorHex.Peek(); hex != "" {
+		q.HasColor = true
+		q.TargetColor = a.customColorLab
+		q.ColorDist = 0.16
+		q.ColorMinShare = float32(a.colorMinShare.Peek())
+	} else if ci := a.colorIndex.Peek(); ci >= 0 && ci < len(ColorWall) {
 		q.HasColor = true
 		q.TargetColor = ColorWall[ci].Lab
 		q.ColorDist = 0.17
@@ -1234,6 +1249,7 @@ func (a *AppState) OpenSettings() {
 	clear(a.checkedFolders)
 	a.sortOpen.Set(false)
 	a.filterOpen.Set(false)
+	a.libraryMenuOpen.Set(false)
 	a.refreshCacheStats(true)
 	a.activeModal.Set(ModalSettings)
 }
@@ -1243,7 +1259,58 @@ func (a *AppState) SetViewMode(mode ViewMode) {
 	a.ScheduleSavePrefs()
 }
 
+func (a *AppState) ToggleShowCaptions() {
+	a.showCaptions.Update(func(v bool) bool { return !v })
+	a.ScheduleSavePrefs()
+}
+
+func (a *AppState) ToggleSidebar() {
+	a.sidebarOpen.Update(func(v bool) bool { return !v })
+	if !a.sidebarOpen.Peek() {
+		a.libraryMenuOpen.Set(false)
+	}
+}
+
+func (a *AppState) EffectiveSidebarWidth() float32 {
+	if !a.sidebarOpen.Get() {
+		return 0
+	}
+	return float32(a.sidebarWidth.Get()) + 5
+}
+
 func (a *AppState) ToggleInspector() {
 	a.inspectorOpen.Update(func(v bool) bool { return !v })
 	a.ScheduleSavePrefs()
+}
+
+func (a *AppState) CopyHexColor(hex string) {
+	mygo.Clipboard.WriteText(hex)
+	a.Toast("已复制色值 " + hex)
+}
+
+func (a *AppState) FilterByColorSwatch(sw protocol.ColorSwatch) {
+	hex := fmt.Sprintf("#%02X%02X%02X", sw.R, sw.G, sw.B)
+	a.customColorLab = library.RGBToOKLab(sw.R, sw.G, sw.B)
+	a.colorIndex.Set(-1)
+	a.customColorHex.Set(hex)
+	a.navSection.Set(NavLibrary)
+	if a.lightbox.IsOpen() {
+		a.lightbox.Close()
+	}
+	a.Toast("已按主色 " + hex + " 筛选相似素材")
+}
+
+func (a *AppState) ClearColorFilter() {
+	a.colorIndex.Set(-1)
+	a.customColorHex.Set("")
+}
+
+func (a *AppState) ClearAllFilters() {
+	a.navSection.Set(NavLibrary)
+	a.activeTag.Set("")
+	a.activeKind.Set("")
+	a.thumbFilter.Set(ThumbFilterAll)
+	a.colorIndex.Set(-1)
+	a.customColorHex.Set("")
+	a.searchQuery.Set("")
 }

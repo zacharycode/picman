@@ -50,19 +50,22 @@ type GalleryState struct {
 	canvasEl ui.Element
 
 	// Cached layout geometry
-	layoutWidth   float32
-	layoutTile    float32
-	layoutMode    ViewMode
-	layoutRev     uint64
-	layoutCount   int
-	layoutIndices []int
-	totalHeight   float32
-	maxTileHeight float32
-	cols          int
+	layoutWidth    float32
+	layoutTile     float32
+	layoutMode     ViewMode
+	layoutCaptions bool
+	layoutRev      uint64
+	layoutCount    int
+	layoutIndices  []int
+	totalHeight    float32
+	maxTileHeight  float32
+	cols           int
 
 	// Analytic geometry for O(1) Adaptive & List modes
 	colW  float32
 	cardH float32
+	gapX  float32
+	gapY  float32
 	rowW  float32
 
 	// Masonry tiles + Y-band spatial index
@@ -114,14 +117,14 @@ func NewGalleryState(app *AppState) *GalleryState {
 const (
 	adaptiveGapX      float32 = 16
 	adaptiveGapY      float32 = 30
-	adaptivePadX      float32 = 12
-	adaptivePadTop    float32 = 8
+	adaptivePadX      float32 = 14
+	adaptivePadTop    float32 = 12
 	adaptivePadBottom float32 = 22
 	adaptiveTextH     float32 = 42
 
 	masonryGapX      float32 = 18
 	masonryGapY      float32 = 26
-	masonryPadX      float32 = 16
+	masonryPadX      float32 = 14
 	masonryPadTop    float32 = 12
 	masonryPadBottom float32 = 28
 	masonryTextH     float32 = 42
@@ -134,6 +137,7 @@ const (
 )
 
 func (g *GalleryState) ensureLayout(width float32, mode ViewMode, thumbSize float32, rev uint64, indices []int) {
+	showCaptions := g.app.showCaptions.Peek()
 	if width < 220 {
 		width = 780
 	}
@@ -144,12 +148,13 @@ func (g *GalleryState) ensureLayout(width float32, mode ViewMode, thumbSize floa
 		thumbSize = 240
 	}
 	if width == g.layoutWidth && thumbSize == g.layoutTile && mode == g.layoutMode &&
-		rev == g.layoutRev && len(indices) == g.layoutCount {
+		showCaptions == g.layoutCaptions && rev == g.layoutRev && len(indices) == g.layoutCount {
 		return
 	}
 	g.layoutWidth = width
 	g.layoutTile = thumbSize
 	g.layoutMode = mode
+	g.layoutCaptions = showCaptions
 	g.layoutRev = rev
 	g.layoutCount = len(indices)
 	g.layoutIndices = indices
@@ -173,20 +178,30 @@ func (g *GalleryState) ensureLayout(width float32, mode ViewMode, thumbSize floa
 
 	// O(1) analytic layout for Adaptive: zero per-item loop or TileRect slice!
 	if mode == ViewAdaptive {
+		gapX, gapY, textH := adaptiveGapX, adaptiveGapY, adaptiveTextH
+		if !showCaptions {
+			gapX, gapY, textH = 12, 12, 0
+		}
 		avail := max(140, width-adaptivePadX*2)
-		cols := max(1, int((avail+adaptiveGapX)/(max(178, thumbSize+34)+adaptiveGapX)))
-		colW := float32(int((avail - adaptiveGapX*float32(cols-1)) / float32(cols)))
-		cardH := colW*0.75 + adaptiveTextH
+		cols := max(1, int((avail+gapX)/(max(178, thumbSize+34)+gapX)))
+		colW := float32(int((avail - gapX*float32(cols-1)) / float32(cols)))
+		cardH := colW*0.75 + textH
 		g.cols = cols
 		g.colW = colW
 		g.cardH = cardH
+		g.gapX = gapX
+		g.gapY = gapY
 		rows := (len(indices) + cols - 1) / cols
-		g.totalHeight = adaptivePadTop + float32(rows)*(cardH+adaptiveGapY) - adaptiveGapY + adaptivePadBottom
+		g.totalHeight = adaptivePadTop + float32(rows)*(cardH+gapY) - gapY + adaptivePadBottom
 		g.maxTileHeight = cardH
 		return
 	}
 
 	// Masonry: shortest-column placement + O(1) Y-band spatial index (exact culling & hit-testing).
+	gapX, gapY, textH := masonryGapX, masonryGapY, masonryTextH
+	if !showCaptions {
+		gapX, gapY, textH = 12, 12, 0
+	}
 	if cap(g.tiles) < len(indices) {
 		g.tiles = make([]TileRect, len(indices))
 	} else {
@@ -199,10 +214,12 @@ func (g *GalleryState) ensureLayout(width float32, mode ViewMode, thumbSize floa
 	}
 
 	avail := max(140, width-masonryPadX*2)
-	cols := max(1, int((avail+masonryGapX)/(max(124, thumbSize)+masonryGapX)))
-	colW := float32(int((avail - masonryGapX*float32(cols-1)) / float32(cols)))
+	cols := max(1, int((avail+gapX)/(max(124, thumbSize)+gapX)))
+	colW := float32(int((avail - gapX*float32(cols-1)) / float32(cols)))
 	g.cols = cols
 	g.colW = colW
+	g.gapX = gapX
+	g.gapY = gapY
 
 	var colYBuf [16]float32
 	colY := colYBuf[:0]
@@ -227,15 +244,15 @@ func (g *GalleryState) ensureLayout(width float32, mode ViewMode, thumbSize floa
 			}
 		}
 		ratio := assets[catIdx].AspectRatio()
-		cardH := colW/ratio + masonryTextH
+		cardH := colW/ratio + textH
 		g.tiles[i] = TileRect{
 			CatalogIdx: catIdx,
-			X:          masonryPadX + float32(bestCol)*(colW+masonryGapX),
+			X:          masonryPadX + float32(bestCol)*(colW+gapX),
 			Y:          bestY,
 			W:          colW,
 			H:          cardH,
 		}
-		colY[bestCol] = bestY + cardH + masonryGapY
+		colY[bestCol] = bestY + cardH + gapY
 		if cardH > maxH {
 			maxH = cardH
 		}
@@ -247,7 +264,7 @@ func (g *GalleryState) ensureLayout(width float32, mode ViewMode, thumbSize floa
 			bottom = y
 		}
 	}
-	g.totalHeight = bottom - masonryGapY + masonryPadBottom
+	g.totalHeight = bottom - gapY + masonryPadBottom
 	g.maxTileHeight = maxH
 
 	// Populate spatial Y-bands (reusing backing slices for zero allocs on resize).
@@ -300,8 +317,8 @@ func (g *GalleryState) tileRectAt(visPos int) (TileRect, bool) {
 	row := visPos / cols
 	return TileRect{
 		CatalogIdx: catIdx,
-		X:          adaptivePadX + float32(col)*(g.colW+adaptiveGapX),
-		Y:          adaptivePadTop + float32(row)*(g.cardH+adaptiveGapY),
+		X:          adaptivePadX + float32(col)*(g.colW+g.gapX),
+		Y:          adaptivePadTop + float32(row)*(g.cardH+g.gapY),
 		W:          g.colW,
 		H:          g.cardH,
 	}, true
@@ -327,7 +344,7 @@ func (g *GalleryState) visibleRange(localVis ui.Rect) (int, int) {
 	}
 
 	cols := max(1, g.cols)
-	stepY := g.cardH + adaptiveGapY
+	stepY := g.cardH + g.gapY
 	if stepY <= 0 {
 		return 0, min(n, cols*4)
 	}
@@ -427,8 +444,8 @@ func (g *GalleryState) hitTest(x, y float32) (int, TileRect, bool) {
 		if y < adaptivePadTop || x < adaptivePadX {
 			return -1, TileRect{}, false
 		}
-		stepX := g.colW + adaptiveGapX
-		stepY := g.cardH + adaptiveGapY
+		stepX := g.colW + g.gapX
+		stepY := g.cardH + g.gapY
 		if stepX <= 0 || stepY <= 0 {
 			return -1, TileRect{}, false
 		}
@@ -476,9 +493,12 @@ func (g *GalleryState) TileWindowRect(visPos int) (ui.Rect, bool) {
 			H: 48,
 		}, true
 	}
-	textH := adaptiveTextH
-	if g.layoutMode == ViewMasonry {
-		textH = masonryTextH
+	var textH float32
+	if g.layoutCaptions {
+		textH = adaptiveTextH
+		if g.layoutMode == ViewMasonry {
+			textH = masonryTextH
+		}
 	}
 	return ui.Rect{
 		X: bounds.X + t.X,
@@ -647,6 +667,7 @@ func (g *GalleryState) Draw(p *ui.Painter, r ui.Rect) {
 	rev := g.app.filterRev.Get()
 	mode := g.app.viewMode.Get()
 	tileSz := float32(g.app.tileSize.Get())
+	showCaptions := g.app.showCaptions.Get()
 
 	if g.app.catalog == nil || len(g.app.visibleIdx) == 0 {
 		g.lastDrawnStart, g.lastDrawnEnd = 0, 0
@@ -702,10 +723,14 @@ func (g *GalleryState) Draw(p *ui.Painter, r ui.Rect) {
 	}
 	badgeStyle := s.Of(s.FontSize(10), s.FontWeight(s.Weight(500)), s.TextColor(badgeColor))
 
-	textH := adaptiveTextH
-	if mode == ViewMasonry {
-		textH = masonryTextH
+	var textH float32
+	if showCaptions {
+		textH = adaptiveTextH
+		if mode == ViewMasonry {
+			textH = masonryTextH
+		}
 	}
+	const cardRadius float32 = 6
 	canHover := g.app.activeModal.Peek() == ModalNone && !g.app.lightbox.IsOpen()
 	isSample := g.app.isSample()
 
@@ -768,7 +793,7 @@ func (g *GalleryState) Draw(p *ui.Painter, r ui.Rect) {
 			return
 		}
 
-		// Adaptive / Masonry card matching original Picman AssetItem.tsx
+		// Adaptive / Masonry card (Sooty-inspired Pure Gallery Mode + crisp no-dark-veil hover!)
 		imgRect := ui.Rect{
 			X: r.X + drawX,
 			Y: r.Y + drawY,
@@ -776,7 +801,7 @@ func (g *GalleryState) Draw(p *ui.Painter, r ui.Rect) {
 			H: max(32, drawH-textH),
 		}
 
-		p.Fill(imgRect, swatchColor(asset.Swatch, dark), radius)
+		p.Fill(imgRect, swatchColor(asset.Swatch, dark), cardRadius)
 
 		maxPx := int(max(drawW, imgRect.H) * scale)
 		if maxPx < 192 {
@@ -788,46 +813,80 @@ func (g *GalleryState) Draw(p *ui.Painter, r ui.Rect) {
 		if _, failed := g.app.failures[asset.ID]; failed || (!asset.ThumbnailReady && isSample) {
 			placeholder(p, imgRect, asset.Swatch, false, failed)
 		} else if bmp, loadedAt, ok := g.app.texCache.Get(asset.ID, asset.SourcePath, asset.ThumbnailPath, maxPx, len(asset.Palette) == 0); ok {
-			if drawBitmapFade(p, mode == ViewMasonry, bmp, imgRect, radius, loadedAt, reduceMotion) {
+			if drawBitmapFade(p, mode == ViewMasonry, bmp, imgRect, cardRadius, loadedAt, reduceMotion) {
 				stillAnimating = true
 			}
 		} else if asset.ThumbHash != "" && g.app.thumbHashes != nil {
 			if ph := g.app.thumbHashes.Get(asset.ThumbHash); ph != nil {
-				drawBitmapFade(p, mode == ViewMasonry, ph, imgRect, radius, time.Time{}, true)
+				drawBitmapFade(p, mode == ViewMasonry, ph, imgRect, cardRadius, time.Time{}, true)
 			}
 		}
 
-		// Top-left type badge (.type-badge) — cached across all frames!
-		kindLabel := upperKindLabel(string(asset.Kind))
-		bl := g.shapeCached(p, kindLabel, badgeStyle, 64, shapeKindBadge)
-		pill := ui.Rect{X: imgRect.X + 4, Y: imgRect.Y + 4, W: bl.width + 10, H: 16}
-		p.Fill(pill, s.RGBA(28, 28, 28, .72), 2)
-		bl.draw(p, pill.X+5, pill.Y+2, badgeColor)
+		// Format badge only shown in Caption mode (or on hover in Pure mode) — keeps gallery pristine!
+		if showCaptions || isHov {
+			kindLabel := upperKindLabel(string(asset.Kind))
+			bl := g.shapeCached(p, kindLabel, badgeStyle, 64, shapeKindBadge)
+			pill := ui.Rect{X: imgRect.X + 6, Y: imgRect.Y + 6, W: bl.width + 10, H: 16}
+			pillBg := s.RGBA(255, 255, 255, .86)
+			pillFg := s.Hex("#202024")
+			if dark {
+				pillBg = s.RGBA(24, 24, 28, .78)
+				pillFg = s.Hex("#E4E4E8")
+			}
+			p.Fill(pill, pillBg, 4)
+			bl.draw(p, pill.X+5, pill.Y+2, pillFg)
+		}
 		if asset.Favorite {
-			p.Icon(icons["heart.fill"], ui.Rect{X: imgRect.X + imgRect.W - 16, Y: imgRect.Y + imgRect.H - 16, W: 11, H: 11}, s.Hex("#ff6262"))
-		}
-		if isHov {
-			p.Fill(imgRect, s.RGBA(0, 0, 0, .28), radius)
-			p.Icon(icons["Maximize2"], ui.Rect{X: imgRect.X + (imgRect.W-14)/2, Y: imgRect.Y + (imgRect.H-14)/2, W: 14, H: 14}, s.RGBA(255, 255, 255, .85))
-		}
-		if isSel {
-			p.Border(imgRect, tok.Accent, 2, radius)
-		} else if isHov {
-			p.Border(imgRect, s.RGBA(196, 201, 218, .28), 1, radius)
+			p.Icon(icons["heart.fill"], ui.Rect{X: imgRect.X + imgRect.W - 18, Y: imgRect.Y + imgRect.H - 18, W: 12, H: 12}, s.Hex("#ff5c5c"))
 		}
 
-		// Original 2-line footer: filename + W*H dimensions (cached CoreText layout!)
-		lbl := g.shapeCached(p, asset.Name, nameStyle, drawW-2, shapeKindName)
-		labelX, dimX := r.X+drawX, r.X+drawX
-		if mode == ViewAdaptive {
-			labelX += (drawW - lbl.width) / 2
+		// Sooty-style crisp hover: zero dark color-muddying veil over the image!
+		// Instead: floating translucent corner quick-expand pill + floating filename chip in Pure mode.
+		if isHov {
+			btnBg := s.RGBA(255, 255, 255, .90)
+			btnFg := s.Hex("#1A1A1E")
+			if dark {
+				btnBg = s.RGBA(24, 24, 28, .82)
+				btnFg = s.Hex("#F4F4F6")
+			}
+			expBtn := ui.Rect{X: imgRect.X + imgRect.W - 28, Y: imgRect.Y + 6, W: 22, H: 22}
+			p.Fill(expBtn, btnBg, 5)
+			p.Icon(icons["Maximize2"], ui.Rect{X: expBtn.X + 5, Y: expBtn.Y + 5, W: 12, H: 12}, btnFg)
+
+			if !showCaptions {
+				lbl := g.shapeCached(p, asset.Name, nameStyle, max(40, imgRect.W-36), shapeKindName)
+				chipW := min(imgRect.W-12, lbl.width+14)
+				chip := ui.Rect{X: imgRect.X + 6, Y: imgRect.Y + imgRect.H - 24, W: chipW, H: 18}
+				p.Fill(chip, btnBg, 4)
+				p.Clip(chip, 4, func() {
+					lbl.draw(p, chip.X+7, chip.Y+2, btnFg)
+				})
+			}
 		}
-		lbl.draw(p, labelX, imgRect.Y+imgRect.H+7, tok.Text)
-		dimL := g.shapeCached(p, dimsStr, dimStyle, drawW-2, shapeKindDim)
-		if mode == ViewAdaptive {
-			dimX += (drawW - dimL.width) / 2
+		if isSel {
+			p.Border(imgRect, tok.Accent, 2, cardRadius)
+		} else if isHov {
+			hovBorder := s.RGBA(0, 0, 0, .20)
+			if dark {
+				hovBorder = s.RGBA(255, 255, 255, .30)
+			}
+			p.Border(imgRect, hovBorder, 1.25, cardRadius)
 		}
-		dimL.draw(p, dimX, imgRect.Y+imgRect.H+24, tok.Muted)
+
+		// Optional 2-line footer (only when Caption Mode is toggled on)
+		if showCaptions {
+			lbl := g.shapeCached(p, asset.Name, nameStyle, drawW-2, shapeKindName)
+			labelX, dimX := r.X+drawX, r.X+drawX
+			if mode == ViewAdaptive {
+				labelX += (drawW - lbl.width) / 2
+			}
+			lbl.draw(p, labelX, imgRect.Y+imgRect.H+7, tok.Text)
+			dimL := g.shapeCached(p, dimsStr, dimStyle, drawW-2, shapeKindDim)
+			if mode == ViewAdaptive {
+				dimX += (drawW - dimL.width) / 2
+			}
+			dimL.draw(p, dimX, imgRect.Y+imgRect.H+24, tok.Muted)
+		}
 	}
 
 	var start, end int
@@ -1010,7 +1069,8 @@ func (g *GalleryState) Render() {
 						rev := g.app.filterRev.Get()
 						mode := g.app.viewMode.Get()
 						tileSz := float32(g.app.tileSize.Get())
-						w := g.app.ctx.Size().Get().Width - float32(g.app.sidebarWidth.Get()) - 5
+						_ = g.app.showCaptions.Get()
+						w := g.app.ctx.Size().Get().Width - g.app.EffectiveSidebarWidth()
 						if g.app.inspectorOpen.Get() {
 							w -= 5 + float32(g.app.inspectorWidth.Get())
 						}

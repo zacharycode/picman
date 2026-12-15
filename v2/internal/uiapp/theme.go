@@ -54,7 +54,7 @@ var (
 )
 
 const (
-	TopBarHeight      = 38
+	TopBarHeight      = 44
 	DefaultSidebarW   = 218
 	DefaultInspectorW = 202
 )
@@ -82,16 +82,16 @@ type PaletteTokens struct {
 }
 
 var DarkTokens = PaletteTokens{
-	Toolbar:     s.Hex("#303030"),
-	Sidebar:     s.Hex("#1C1C1C"),
+	Toolbar:     s.Hex("#1A1A1A"),
+	Sidebar:     s.Hex("#212124"),
 	Bg:          s.Hex("#1A1A1A"),
-	Surface:     s.Hex("#222222"),
-	Surface2:    s.Hex("#292929"),
-	Border:      s.Hex("#303030"),
-	BorderHi:    s.Hex("#3A3A3A"),
-	Text:        s.Hex("#D2D2D2"),
-	Text2:       s.Hex("#969696"),
-	Muted:       s.Hex("#666666"),
+	Surface:     s.Hex("#242427"),
+	Surface2:    s.Hex("#2B2B2F"),
+	Border:      s.Hex("#2C2C30"),
+	BorderHi:    s.Hex("#3A3A40"),
+	Text:        s.Hex("#DCDCE0"),
+	Text2:       s.Hex("#9898A0"),
+	Muted:       s.Hex("#6A6A72"),
 	TextStrong:  s.Hex("#FFFFFF"),
 	Accent:      s.Hex("#2F80FF"),
 	AccentBg:    s.RGBA(47, 128, 255, 0.22),
@@ -99,28 +99,28 @@ var DarkTokens = PaletteTokens{
 	DangerBg:    s.RGBA(224, 82, 64, 0.14),
 	Hover:       s.RGBA(255, 255, 255, 0.06),
 	HoverStrong: s.RGBA(255, 255, 255, 0.10),
-	SearchBg:    s.RGBA(0, 0, 0, 0.28),
+	SearchBg:    s.Hex("#26262A"),
 }
 
 var LightTokens = PaletteTokens{
-	Toolbar:     s.Hex("#FAFAFB"),
-	Sidebar:     s.Hex("#F7F7F9"),
+	Toolbar:     s.Hex("#FFFFFF"),
+	Sidebar:     s.Hex("#F5F5F7"),
 	Bg:          s.Hex("#FFFFFF"),
 	Surface:     s.Hex("#FFFFFF"),
-	Surface2:    s.Hex("#F4F5F7"),
-	Border:      s.Hex("#E8E8ED"),
-	BorderHi:    s.Hex("#DEDFE5"),
-	Text:        s.Hex("#1E1E22"),
-	Text2:       s.Hex("#5E5F66"),
-	Muted:       s.Hex("#8E8F98"),
+	Surface2:    s.Hex("#F2F3F6"),
+	Border:      s.Hex("#EBEBEF"),
+	BorderHi:    s.Hex("#DCDCE2"),
+	Text:        s.Hex("#1D1D1F"),
+	Text2:       s.Hex("#5B5C63"),
+	Muted:       s.Hex("#8E8E93"),
 	TextStrong:  s.Hex("#111114"),
 	Accent:      s.Hex("#2F80FF"),
-	AccentBg:    s.RGBA(47, 128, 255, 0.12),
+	AccentBg:    s.RGBA(47, 128, 255, 0.11),
 	Danger:      s.Hex("#D23B28"),
 	DangerBg:    s.RGBA(224, 82, 64, 0.10),
-	Hover:       s.RGBA(0, 0, 0, 0.035),
-	HoverStrong: s.RGBA(0, 0, 0, 0.065),
-	SearchBg:    s.Hex("#F5F5F7"),
+	Hover:       s.RGBA(0, 0, 0, 0.04),
+	HoverStrong: s.RGBA(0, 0, 0, 0.07),
+	SearchBg:    s.Hex("#F3F4F6"),
 }
 
 func (a *AppState) tokens() PaletteTokens {

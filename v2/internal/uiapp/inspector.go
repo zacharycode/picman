@@ -23,7 +23,7 @@ func (a *AppState) renderInspector() {
 	ui.Show(a.inspectorOpen, func() {
 		a.resizer("调整右侧栏宽度", a.inspectorWidth, false, true)
 		ui.ScrollView().Style(s.Width(func() s.Length { return s.Px(float32(a.inspectorWidth.Get())) }), s.Height(s.Fill), s.NoShrink(true), s.Background(a.panelColor)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(14, 13, 16, 8), s.Gap(10)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(14, 14, 16, 14), s.Gap(10)).Children(func() {
 				// Mode 1: Multi-select summary (built once, reactive count!)
 				ui.Show(func() bool {
 					_ = a.selectionRev.Get()
@@ -72,23 +72,24 @@ func (a *AppState) renderInspector() {
 					r, _ := a.PrimaryAsset()
 					return r != nil
 				}, func() {
-					a.renderSingleSelectInspector()
+					a.renderSingleSelectInspector(true)
 				})
 			})
 		})
 	})
 }
 
-func (a *AppState) renderSingleSelectInspector() {
+func (a *AppState) renderSingleSelectInspector(showPreview bool) {
 	tok := a.tokens()
 
-	// 1. Live GPU preview box (repaints immediately on selectionRev/texRev without widget teardown)
-	ui.Box().Style(s.Width(s.Fill), s.Padding(0, 10)).Children(func() {
+	// 1. Live GPU preview box (omitted in Sooty Detail Preview where full-res canvas is right beside!)
+	// Shares exact 14px inset left/right rail with buttons, metadata, tags, and notes below!
+	if showPreview {
 		preview := ui.Box().Label("预览素材").
 			Style(
 				s.Width(s.Fill),
-				s.Height(func() s.Length { return s.Px(float32(a.inspectorWidth.Get()) - 5) }),
-				s.Radius(7),
+				s.Height(func() s.Length { return s.Px(max(120, float32(a.inspectorWidth.Get())-28)) }),
+				s.Radius(8),
 				s.Background(tok.Bg),
 				s.Cursor(s.CursorPointer),
 			).
@@ -105,7 +106,7 @@ func (a *AppState) renderSingleSelectInspector() {
 					return
 				}
 				if bmp, stamp, ok := a.texCache.Get(r.ID, r.SourcePath, r.ThumbnailPath, 440, len(r.Palette) == 0); ok {
-					drawBitmapFade(p, false, bmp, box, 7, stamp, true)
+					drawBitmapFade(p, false, bmp, box, 8, stamp, true)
 				}
 			}).
 			OnClick(func() {
@@ -119,6 +120,61 @@ func (a *AppState) renderSingleSelectInspector() {
 			_ = a.selectionRev.Get()
 			_ = a.libraryRev.Get()
 			preview.Repaint()
+		})
+	}
+
+	// 1b. Dominant 5-Color OKLab Palette Swatches (click = copy HEX, right-click = filter similar colors!)
+	type palSig struct {
+		id    string
+		count int
+	}
+	ui.DynamicOn(func() palSig {
+		_ = a.selectionRev.Get()
+		_ = a.libraryRev.Get()
+		_ = a.texRev.Get()
+		if r, _ := a.PrimaryAsset(); r != nil {
+			return palSig{id: r.ID, count: len(r.Palette)}
+		}
+		return palSig{}
+	}, func(sig palSig) {
+		r, _ := a.PrimaryAsset()
+		if r == nil || len(r.Palette) == 0 {
+			return
+		}
+		ui.Column().Style(s.Width(s.Fill), s.Padding(0, 10), s.Gap(5)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+				ui.Text("主色调").Style(s.FontSize(10.5), s.TextColor(tok.Muted))
+				ui.Spacer()
+				first := r.Palette[0]
+				ui.Text("搜同色").
+					Tooltip("按第一主色筛选全库相似素材").
+					Style(s.FontSize(10.5), s.TextColor(tok.Accent), s.Cursor(s.CursorPointer), s.Padding(1, 4), s.Radius(3), s.Hover(s.Background(tok.AccentBg)), hoverFade).
+					OnClick(func() { a.FilterByColorSwatch(first) })
+			})
+			ui.Row().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
+				for _, sw := range r.Palette[:min(5, len(r.Palette))] {
+					swatch := sw
+					hex := fmt.Sprintf("#%02X%02X%02X", swatch.R, swatch.G, swatch.B)
+					col := s.RGB(swatch.R, swatch.G, swatch.B)
+					ui.Box().
+						Label("主色 " + hex).
+						Tooltip("点击复制 " + hex + " · 右键按此色筛选").
+						Style(
+							s.Grow(1),
+							s.Height(18),
+							s.Radius(5),
+							s.Background(col),
+							s.BorderWidth(0.75),
+							s.BorderColor(s.RGBA(0, 0, 0, 0.14)),
+							s.Cursor(s.CursorPointer),
+						).
+						OnClick(func() { a.CopyHexColor(hex) }).
+						ContextMenu(func(m *ui.Menu) {
+							m.Item("复制色值 " + hex).OnClick(func() { a.CopyHexColor(hex) })
+							m.Item("按此主色筛选相似素材").OnClick(func() { a.FilterByColorSwatch(swatch) })
+						})
+				}
+			})
 		})
 	})
 

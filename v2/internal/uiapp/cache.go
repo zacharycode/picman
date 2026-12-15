@@ -166,12 +166,9 @@ func (a *AppState) openedLibrary() {
 		return
 	}
 	a.RefreshCacheStats()
-	if len(a.catalog.Assets) > 0 && a.metrics.Peek().ready == 0 {
-		a.selectFolders(true)
-		a.activeModal.Set(ModalPrompt)
-	} else {
-		a.autoThumbnails()
-	}
+	// Zero-interruption Sooty style: never block the user with an initial modal prompt;
+	// silently prioritize viewport tiles and generate HEIC thumbnails in the background.
+	a.autoThumbnails()
 }
 func (a *AppState) afterScan() {
 	for id := range a.failures {

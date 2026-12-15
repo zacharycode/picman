@@ -3,190 +3,422 @@ package uiapp
 import (
 	"errors"
 	"fmt"
+	"os"
+	"strings"
+
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"picman/internal/darwin"
-
-	"strings"
 )
 
 func line(fn func()) {
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(fn)
 }
+
 func hint(msg string) {
 	ui.Text(msg).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.Width(s.Fill))
 }
-func (a *AppState) settingsSection(title string, body func()) {
-	ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(12), s.BorderWidth(0, 0, 1, 0), s.BorderColor(a.tokens().Border)).Children(func() {
-		ui.Text(title).Style(s.FontSize(10.5), s.FontWeight(s.Weight(600)), s.TextColor(a.tokens().Muted))
-		body()
-	})
-}
-func (a *AppState) metric(icon, name string, value func(cacheMetrics) string) {
+
+func (a *AppState) settingsGroup(title string, body func()) {
 	tok := a.tokens()
-	ui.Column().Style(s.Width(138), s.Height(75), s.Padding(9, 12), s.Gap(3), s.Radius(7), s.Background(tok.Surface2), s.BorderWidth(1), s.BorderColor(tok.BorderHi)).Children(func() {
-		RenderSymbol(icon, 14, tok.Text, "")
-		ui.Text(name).Style(s.FontSize(11), s.TextColor(tok.Text2))
-		ui.Text(func() string { return value(a.metrics.Get()) }).Style(s.FontSize(16), s.FontWeight(s.Weight(600)))
+	ui.Column().Style(s.Width(s.Fill), s.Gap(7)).Children(func() {
+		ui.Text(title).Style(s.FontSize(11), s.FontWeight(s.Weight(600)), s.TextColor(tok.Muted), s.Padding(0, 2))
+		ui.Column().
+			Style(
+				s.Width(s.Fill),
+				s.Radius(9),
+				s.Background(tok.Surface2),
+				s.BorderWidth(1),
+				s.BorderColor(tok.Border),
+				s.Overflow(s.Clip),
+			).
+			Children(body)
 	})
 }
-func (a *AppState) renderSettingsDrawer() {
-	ui.Column().Label("设置面板").Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Right(0), s.Width(320), s.Background(a.panelColor), s.BorderWidth(0, 0, 0, 1), s.BorderColor(s.Palette.Border), drawerSlide).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Height(53), s.NoShrink(true), s.Padding(0, 16), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border)).Children(func() {
-			ui.Text("偏好设置").Style(s.FontSize(13), s.FontWeight(s.Weight(600)))
-			ui.Spacer()
-			a.IconBtn("X", "", "关闭偏好设置", nil, a.closeDialog).Style(s.Background(func() s.Color { _ = a.ctx.Theme().Dark; return a.tokens().Hover }))
+
+func (a *AppState) settingsRow(title, subtitle string, divider bool, control func()) {
+	tok := a.tokens()
+	bw := float32(0)
+	if divider {
+		bw = 1
+	}
+	ui.Row().
+		Style(
+			s.Width(s.Fill),
+			s.MinHeight(44),
+			s.Padding(10, 14),
+			s.Align(s.Center),
+			s.Gap(12),
+			s.BorderWidth(0, 0, bw, 0),
+			s.BorderColor(tok.Border),
+		).
+		Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				ui.Text(title).Style(s.FontSize(12.5), s.FontWeight(s.Weight(500)), s.TextColor(tok.TextStrong), s.NoWrap(true), s.Ellipsis("…"))
+				if subtitle != "" {
+					ui.Text(subtitle).Style(s.FontSize(11), s.TextColor(tok.Muted), s.Width(s.Fill))
+				}
+			})
+			if control != nil {
+				control()
+			}
 		})
-		ui.ScrollView().Style(s.Width(s.Fill), s.MinHeight(0), s.Grow(1)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(0, 5, 0, 0)).Children(func() {
-				ui.DynamicOn(func() bool { return a.ctx.Theme().Dark }, func(_ bool) {
-					tok := a.tokens()
+}
 
-					a.settingsSection("资源库", func() {
-						line(func() {
-							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-								ui.Text("当前资源库").Style(s.FontSize(10.5), s.TextColor(tok.Muted))
-								ui.Text(func() string {
-									_ = a.libraryRev.Get()
-									if a.catalog == nil {
-										return "未打开资源库"
+func (a *AppState) renderSettingsDrawer() {
+	ui.DynamicOn(func() bool { return a.ctx.Theme().Dark }, func(_ bool) {
+		tok := a.tokens()
+		ui.Row().
+			Label("设置面板").
+			Style(
+				s.Width(580),
+				s.Height(436),
+				s.Radius(12),
+				s.Background(tok.Bg),
+				s.BorderWidth(1),
+				s.BorderColor(tok.BorderHi),
+				s.Shadow(s.BoxShadow{Y: 16, Blur: 42, Color: s.RGBA(0, 0, 0, 0.24)}),
+				s.Overflow(s.Clip),
+				popIn,
+			).
+			Children(func() {
+				// ── Left macOS Settings Navigation Sidebar ──
+				ui.Column().
+					Style(
+						s.Width(154),
+						s.Height(s.Fill),
+						s.NoShrink(true),
+						s.Background(tok.Sidebar),
+						s.BorderWidth(0, 1, 0, 0),
+						s.BorderColor(tok.Border),
+						s.Padding(14, 10, 14, 10),
+						s.Gap(3),
+					).
+					Children(func() {
+						ui.Text("偏好设置").Style(s.FontSize(13), s.FontWeight(s.Weight(600)), s.TextColor(tok.TextStrong), s.Padding(2, 8, 10, 8))
+
+						navItem := func(id, icon, label string) {
+							isActive := func() bool { return a.settingsTab.Get() == id }
+							ui.Row().
+								Label("设置-"+label).
+								Style(
+									s.Width(s.Fill),
+									s.Height(30),
+									s.Padding(0, 9),
+									s.Gap(8),
+									s.Radius(7),
+									s.Align(s.Center),
+									s.Cursor(s.CursorPointer),
+									s.Hover(s.Background(tok.Hover)),
+									hoverFade,
+								).
+								Style(s.Background(func() s.Color {
+									if isActive() {
+										return tok.HoverStrong
 									}
-									return a.catalog.Name
-								}).Style(s.FontSize(12.5), s.FontWeight(s.Weight(600)), s.NoWrap(true), s.Ellipsis("…"))
-							})
-							a.action("打开文件夹", "FolderOpen", func() { a.closeDialog(); a.PickAndOpenLibrary() }).Style(s.Width(105), s.Height(28))
-						})
-					})
-					a.settingsSection("本地目录索引", func() {
-						line(func() {
-							a.metric("Database", "索引记录", func(m cacheMetrics) string { return fmt.Sprint(m.records) })
-							a.metric("HardDrive", "索引占用", func(m cacheMetrics) string { return FormatKB(m.indexSize) })
-						})
-						ui.Text(func() string {
-							m := a.metrics.Get()
-							if a.indexBusy.Get() {
-								return "正在刷新目录索引…"
-							}
-							if !m.indexExists {
-								return "当前没有索引，下次刷新或重新打开资源库时可自动重建。"
-							}
-							if !m.valid {
-								return "当前索引不可用，请重新建立。"
-							}
-							return "索引已就绪。打开资源库时会先读取索引，再核对文件变化。"
-						}).Style(s.Width(s.Fill), s.FontSize(11.5), s.TextColor(tok.Text2))
-						line(func() {
-							a.action("重建索引", "RefreshCw", a.RescanCurrentLibrary).Style(s.Width(138)).Disabled(func() bool { return a.catalog == nil || a.indexBusy.Get() })
-							a.action("清理索引", "Trash2", a.clearIndex).Style(s.Width(138)).Disabled(func() bool { return !a.metrics.Get().indexExists || a.indexBusy.Get() })
-						})
-					})
-					a.settingsSection("缩略图缓存", func() {
-						ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-							line(func() {
-								a.metric("Image", "已生成", func(m cacheMetrics) string { return fmt.Sprint(m.ready) })
-								a.metric("HardDrive", "缓存占用", func(m cacheMetrics) string { return FormatKB(m.disk) })
-							})
-							line(func() {
-								a.metric("FileImage", "源文件", func(m cacheMetrics) string { return FormatKB(m.source) })
-								a.metric("Archive", "待生成", func(m cacheMetrics) string { return fmt.Sprint(m.missing) })
-							})
-							a.metric("TriangleAlert", "生成失败", func(m cacheMetrics) string { return fmt.Sprint(m.failed) })
-						})
-						hint("采用 Apple 硬件 HEIC 单容器缓存（自动上限 512 MB），兼具 Retina 清晰度与极小体积。")
-						ui.Column().Style(s.Width(s.Fill), s.Padding(10), s.Gap(7), s.Background(tok.Surface2), s.Radius(6), s.BorderWidth(1), s.BorderColor(tok.BorderHi)).Children(func() {
-							ui.Text("手动生成缩略图").Style(s.FontSize(11.5), s.FontWeight(s.Weight(600)))
-							ui.ProgressBar(a.progress).Style(s.Width(s.Fill), s.Height(6))
-							ui.Text(func() string {
-								if msg := a.thumbProgress.Get(); msg != "" {
-									return msg
-								}
-								return "新增素材会自动生成缩略图，也可以在这里批量重新生成。"
-							}).Style(s.Width(s.Fill), s.FontSize(11), s.TextColor(tok.Text2))
-						})
-						ui.Dynamic(func() {
-							if a.metrics.Get().failed == 0 {
-								return
-							}
-							hint("生成失败 · 点击文件名在 Finder 中查看")
-							ui.ScrollView().Style(s.Width(s.Fill), s.Height(95)).Children(func() {
-								ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-									for _, r := range a.catalog.Assets {
-										if msg, ok := a.failures[r.ID]; ok {
-											ui.Text(r.RelativePath+" · "+msg).Tooltip(msg).Style(s.Width(s.Fill), s.FontSize(11), s.TextColor(tok.Danger), s.Cursor(s.CursorPointer)).OnClick(func() { _ = darwin.RevealInFinder(r.SourcePath) })
+									return s.Color{}
+								})).
+								OnClick(func() { a.settingsTab.Set(id) }).
+								Children(func() {
+									ic := ui.Box().Style(s.Width(14), s.Height(14), s.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
+										col := tok.Text2
+										if isActive() {
+											col = tok.TextStrong
 										}
-									}
+										p.Icon(icons[icon], r, col)
+									})
+									ui.Effect(func() { _ = a.settingsTab.Get(); ic.Repaint() })
+									ui.Text(label).Style(s.FontSize(12.5), s.FontWeight(func() s.Weight {
+										if isActive() {
+											return s.Weight(500)
+										}
+										return s.Weight(400)
+									}), s.TextColor(func() s.Color {
+										if isActive() {
+											return tok.TextStrong
+										}
+										return tok.Text2
+									}))
 								})
-							})
-							a.action("重试失败项", "RefreshCw", func() { a.generate(nil, true, true, false) }).Disabled(a.thumbRunning)
+						}
+
+						navItem("general", "slider.horizontal.3", "通用")
+						navItem("library", "FolderOpen", "资源库")
+						navItem("about", "ScanText", "识别与关于")
+
+						ui.Spacer()
+						ui.Text("Picman 2.0").Style(s.FontSize(11), s.TextColor(tok.Muted), s.Padding(0, 8))
+					})
+
+				// ── Right Settings Pane ──
+				ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0)).Children(func() {
+					// Clean top header with tab title + close button
+					ui.Row().
+						Style(
+							s.Width(s.Fill),
+							s.Height(46),
+							s.NoShrink(true),
+							s.Padding(0, 14, 0, 20),
+							s.Align(s.Center),
+							s.BorderWidth(0, 0, 1, 0),
+							s.BorderColor(tok.Border),
+						).
+						Children(func() {
+							ui.Text(func() string {
+								switch a.settingsTab.Get() {
+								case "library":
+									return "资源库与缓存"
+								case "about":
+									return "文字识别与关于"
+								default:
+									return "通用"
+								}
+							}).Style(s.FontSize(13.5), s.FontWeight(s.Weight(600)), s.TextColor(tok.TextStrong))
+							ui.Spacer()
+							a.IconBtn("X", "", "关闭偏好设置", nil, a.closeDialog).Style(s.Width(24), s.Height(24), s.Radius(6))
 						})
 
-						a.folderChecks(146)
-						a.action("生成所选文件夹", "Image", func() { a.generate(a.checkedFolders, true, false, false) }).Style(s.Width(s.Fill)).Disabled(func() bool { _ = a.folderRev.Get(); return len(a.checkedFolders) == 0 || a.thumbRunning.Get() })
-						line(func() {
-							a.action("生成全部缩略图", "Image", func() { a.StartThumbnailGeneration(true, false) }).Style(s.Width(138)).Disabled(a.thumbRunning)
-							ui.Show(a.thumbRunning, func() { a.action("停止生成", "X", a.CancelThumbnailGeneration).Style(s.Width(138)) })
-							ui.Show(func() bool { return !a.thumbRunning.Get() }, func() { a.action("清理缓存", "Trash2", a.clearCache).Style(s.Width(138)) })
-						})
-					})
-					a.settingsSection("通用", func() {
-						line(func() {
-							a.themeBtn("跟随系统", "system")
-							a.themeBtn("浅色", "light")
-							a.themeBtn("深色", "dark")
-						})
-						ui.Checkbox(a.collector, "启用图片采集").Style(s.FontSize(12))
-						hint("将图片拖入窗口，或按 ⌘V 粘贴后选择保存位置。")
-						line(func() {
-							ui.Text("选择方向").Style(s.FontSize(12))
-							ui.Spacer()
-							ui.Select(a.axis, []string{"左右键", "上下键"}).Style(s.Width(125), s.Height(28))
-						})
-						line(func() {
-							ui.Text("移入回收站").Style(s.FontSize(12))
-							ui.Spacer()
-							ui.ShortcutRecorder(a.deleteKey).Label("删除快捷键").Validate(func(k ui.KeyShortcut) error {
-								if k.IsZero() || k.Key == ui.KeyEscape || k.Key == ui.KeyEnter || k.Key == ui.KeySpace || k.Mods == ui.Cmd && (k.Key == ui.KeyA || k.Key == ui.KeyC || k.Key == ui.KeyV || k.Key == ui.KeyO || k.Key == ui.KeyW || k.Key == ui.KeyQ) {
-									return errors.New("快捷键冲突")
-								}
-								return nil
-							}).Style(s.Width(145), s.Height(28))
-						})
-						a.action("恢复默认快捷键", "RotateCcw", func() { a.deleteKey.Set(ui.KeyShortcut{Mods: ui.Cmd, Key: ui.KeyBackspace}) })
-					})
-					a.settingsSection("文字识别", func() {
-						ui.Checkbox(a.cloudOCR, "使用 OCR.space 在线识别").Style(s.FontSize(12))
-						hint("默认使用本机 Apple Vision。启用在线识别后，点击识别文字会将该图发送到 OCR.space。")
-						ui.TextInput(a.ocrKey).Password(true).Placeholder("OCR.space API Key").Label("OCR.space API Key").Style(s.Width(s.Fill), s.Height(29), s.FontSize(12))
-						line(func() {
-							ui.Text("识别语言").Style(s.FontSize(12))
-							ui.Spacer()
-							ui.Select(a.ocrLanguage, []string{"简体中文", "繁体中文", "英文", "日文", "韩文"}).Style(s.Width(136), s.Height(28))
-						})
-					})
-					a.settingsSection("软件更新", func() {
-						ui.Text(a.updateMessage).Style(s.Width(s.Fill), s.FontSize(11.5), s.TextColor(tok.Text2))
-						line(func() {
-							a.action("检查更新", "RefreshCw", a.CheckUpdates).Disabled(a.updateBusy)
-							a.action("发布页面", "Download", func() {
-								if err := mygo.Shell.OpenExternal(releasePage); err != nil {
-									a.Toast(err.Error())
+					// Scrollable tab content (fits cleanly without clutter)
+					ui.ScrollView().Style(s.Width(s.Fill), s.MinHeight(0), s.Grow(1)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Padding(16, 20, 20, 20), s.Gap(16)).Children(func() {
+							ui.Dynamic(func() {
+								switch a.settingsTab.Get() {
+								case "library":
+									a.renderSettingsLibraryTab()
+								case "about":
+									a.renderSettingsAboutTab()
+								default:
+									a.renderSettingsGeneralTab()
 								}
 							})
 						})
 					})
-					a.settingsSection("文件结构", func() {
-						hint("DesignAssets/\n  ├─ .picman/settings.json\n  ├─ .picman/cache/\n  ├─ .picman/trash/\n  └─ Icons/\n       ├─ .picman.folder.json\n       └─ navigation-home.png")
-						hint("同一文件夹内的收藏、标签与备注写在 .picman.folder.json。")
-						hint("{\n  \"version\": 1,\n  \"assets\": {\n    \"navigation-home.png\": {\n      \"favorite\": true,\n      \"tags\": [\"icon\", \"ui\"]\n    }\n  }\n}")
-						hint("本机设置\n" + strings.TrimSpace(a.settingsPath))
-						a.action("在 Finder 中显示设置文件", "FolderOpen", func() { a.FlushPrefs(); _ = darwin.RevealInFinder(a.settingsPath) })
+				})
+			})
+	})
+}
+
+func (a *AppState) renderSettingsGeneralTab() {
+	tok := a.tokens()
+
+	a.settingsGroup("外观与画廊", func() {
+		a.settingsRow("主题外观", "", true, func() {
+			ui.Row().
+				Style(
+					s.Width(184),
+					s.Height(28),
+					s.Padding(2),
+					s.Gap(2),
+					s.Align(s.Center),
+					s.Radius(7),
+					s.Background(tok.Bg),
+					s.BorderWidth(1),
+					s.BorderColor(tok.Border),
+				).
+				Children(func() {
+					a.themeBtn("跟随系统", "system")
+					a.themeBtn("浅色", "light")
+					a.themeBtn("深色", "dark")
+				})
+		})
+
+		pureMode := ui.NewSignal(!a.showCaptions.Peek())
+		ui.Watch(pureMode.Get, func(now, _ bool) {
+			if a.showCaptions.Peek() == now {
+				a.showCaptions.Set(!now)
+				a.ScheduleSavePrefs()
+			}
+		})
+		a.settingsRow("纯净画廊模式", "隐藏网格文件名与角标，悬停时浮现", false, func() {
+			ui.Checkbox(pureMode, "").Label("纯净画廊模式开关")
+		})
+	})
+
+	a.settingsGroup("浏览与交互", func() {
+		a.settingsRow("启用图片采集", "拖入窗口或按 ⌘V 粘贴时选择归档位置", true, func() {
+			ui.Checkbox(a.collector, "").Label("启用图片采集")
+		})
+
+		a.settingsRow("方向键切图", "在画廊网格中切换选中素材的方向", true, func() {
+			ui.Select(a.axis, []string{"左右键", "上下键"}).Style(s.Width(112), s.Height(28))
+		})
+
+		a.settingsRow("移入回收站", "", false, func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+				ui.ShortcutRecorder(a.deleteKey).Label("删除快捷键").Validate(func(k ui.KeyShortcut) error {
+					if k.IsZero() || k.Key == ui.KeyEscape || k.Key == ui.KeyEnter || k.Key == ui.KeySpace || k.Mods == ui.Cmd && (k.Key == ui.KeyA || k.Key == ui.KeyC || k.Key == ui.KeyV || k.Key == ui.KeyO || k.Key == ui.KeyW || k.Key == ui.KeyQ) {
+						return errors.New("快捷键冲突")
+					}
+					return nil
+				}).Style(s.Width(122), s.Height(28))
+				ui.Text("重置").
+					Label("恢复默认快捷键").
+					Style(s.FontSize(11.5), s.TextColor(tok.Text2), s.Padding(4, 6), s.Radius(5), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.HoverStrong)), hoverFade).
+					OnClick(func() { a.deleteKey.Set(ui.KeyShortcut{Mods: ui.Cmd, Key: ui.KeyBackspace}) })
+			})
+		})
+	})
+
+	ui.Text("快捷键：⌘F 搜索 · Space 预览 · ⌘\\ 侧边栏 · ⌘I 信息栏 · ⌘±/0 缩放密度").
+		Style(s.FontSize(11), s.TextColor(tok.Muted), s.Padding(0, 2))
+}
+
+func (a *AppState) renderSettingsLibraryTab() {
+	tok := a.tokens()
+
+	a.settingsGroup("当前资源库", func() {
+		name := "未打开资源库"
+		root := "选择一个本地图片文件夹作为资源库"
+		displayRoot := root
+		if a.catalog != nil {
+			name = a.catalog.Name
+			root = a.catalog.Root
+			displayRoot = root
+			if home, err := os.UserHomeDir(); err == nil && home != "" && strings.HasPrefix(displayRoot, home) {
+				displayRoot = "~" + strings.TrimPrefix(displayRoot, home)
+			}
+		}
+		ui.Row().
+			Style(s.Width(s.Fill), s.MinHeight(50), s.Padding(10, 14), s.Align(s.Center), s.Gap(12)).
+			Children(func() {
+				ui.Column().Style(s.Width(0), s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip), s.Gap(2)).Children(func() {
+					ui.Text(name).Tooltip(name).Style(s.Width(s.Fill), s.FontSize(12.5), s.FontWeight(s.Weight(600)), s.TextColor(tok.TextStrong), s.SingleLine(true))
+					ui.Text(displayRoot).Tooltip(root).Style(s.Width(s.Fill), s.FontSize(11), s.TextColor(tok.Muted), s.SingleLine(true))
+				})
+				ui.Row().Style(s.Gap(6), s.NoShrink(true)).Children(func() {
+					if a.catalog != nil {
+						a.action("Finder", "Maximize2", a.RevealLibraryInFinder).Style(s.Height(28), s.Padding(0, 10))
+					}
+					a.action("切换…", "FolderOpen", func() { a.closeDialog(); a.PickAndOpenLibrary() }).Style(s.Height(28), s.Padding(0, 10))
+				})
+			})
+	})
+
+	a.settingsGroup("缩略图与本地索引", func() {
+		// Compact 3-column summary row (no 7 giant debug tiles!)
+		ui.Row().
+			Style(
+				s.Width(s.Fill),
+				s.Padding(12, 14),
+				s.Gap(12),
+				s.BorderWidth(0, 0, 1, 0),
+				s.BorderColor(tok.Border),
+			).
+			Children(func() {
+				statCell := func(label string, val func(cacheMetrics) string) {
+					ui.Column().Style(s.Width(0), s.Grow(1), s.Gap(2)).Children(func() {
+						ui.Text(label).Style(s.FontSize(11), s.TextColor(tok.Muted))
+						ui.Text(func() string { return val(a.metrics.Get()) }).Style(s.FontSize(15), s.FontWeight(s.Weight(600)), s.TextColor(tok.TextStrong))
+					})
+				}
+				statCell("缩略图已就绪", func(m cacheMetrics) string {
+					if m.missing > 0 {
+						return fmt.Sprintf("%d / %d", m.ready, m.ready+m.missing)
+					}
+					return fmt.Sprint(m.ready)
+				})
+				statCell("HEIC 缓存占用", func(m cacheMetrics) string { return FormatKB(m.disk) })
+				statCell("原图总大小", func(m cacheMetrics) string { return FormatKB(m.source) })
+			})
+
+		// Progress bar appears ONLY when actively generating thumbnails
+		ui.Show(a.thumbRunning, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(10, 14), s.Gap(6), s.BorderWidth(0, 0, 1, 0), s.BorderColor(tok.Border)).Children(func() {
+				ui.ProgressBar(a.progress).Style(s.Width(s.Fill), s.Height(5))
+				ui.Text(a.thumbProgress).Style(s.FontSize(11), s.TextColor(tok.Text2))
+			})
+		})
+
+		// Failed items list appears ONLY when failures > 0
+		ui.Dynamic(func() {
+			if a.metrics.Get().failed == 0 || a.catalog == nil {
+				return
+			}
+			ui.Column().Style(s.Width(s.Fill), s.Padding(10, 14), s.Gap(6), s.BorderWidth(0, 0, 1, 0), s.BorderColor(tok.Border)).Children(func() {
+				line(func() {
+					ui.Text(fmt.Sprintf("%d 项缩略图生成失败", a.metrics.Get().failed)).Style(s.FontSize(11.5), s.TextColor(tok.Danger), s.FontWeight(s.Weight(500)))
+					ui.Spacer()
+					ui.Text("重试失败项").Style(s.FontSize(11.5), s.TextColor(tok.Accent), s.Cursor(s.CursorPointer)).OnClick(func() {
+						if !a.thumbRunning.Peek() {
+							a.generate(nil, true, true, false)
+						}
+					})
+				})
+				ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(68)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
+						for _, r := range a.catalog.Assets {
+							if msg, ok := a.failures[r.ID]; ok {
+								src := r.SourcePath
+								ui.Text(r.RelativePath+" · "+msg).Tooltip(msg).Style(s.Width(s.Fill), s.FontSize(11), s.TextColor(tok.Danger), s.Cursor(s.CursorPointer), s.NoWrap(true), s.Ellipsis("…")).OnClick(func() { _ = darwin.RevealInFinder(src) })
+							}
+						}
 					})
 				})
 			})
 		})
+
+		// Concise maintenance actions
+		ui.Column().Style(s.Width(s.Fill), s.Padding(10, 14), s.Gap(8)).Children(func() {
+			ui.Text("采用 Apple 硬件 HEIC 单容器缓存（上限 512 MB），打开资源库时后台自动维护。").Style(s.FontSize(11), s.TextColor(tok.Muted), s.Width(s.Fill))
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				ui.Show(a.thumbRunning, func() {
+					a.action("停止生成", "X", a.CancelThumbnailGeneration).Style(s.Width(0), s.Grow(1), s.Height(28))
+				})
+				ui.Show(func() bool { return !a.thumbRunning.Get() }, func() {
+					a.action("重建缩略图", "Image", func() { a.StartThumbnailGeneration(true, false) }).Style(s.Width(0), s.Grow(1), s.Height(28)).Disabled(func() bool { return a.catalog == nil })
+				})
+				a.action("重建索引", "RefreshCw", a.RescanCurrentLibrary).Style(s.Width(0), s.Grow(1), s.Height(28)).Disabled(func() bool { return a.catalog == nil || a.indexBusy.Get() })
+				a.action("清理缓存", "Trash2", a.clearCache).Style(s.Width(0), s.Grow(1), s.Height(28)).Disabled(a.thumbRunning)
+			})
+		})
 	})
 }
+
+func (a *AppState) renderSettingsAboutTab() {
+	tok := a.tokens()
+
+	a.settingsGroup("文字识别 (OCR)", func() {
+		a.settingsRow("识别语言", "默认使用 Apple Vision 本机离线识别", true, func() {
+			ui.Select(a.ocrLanguage, []string{"简体中文", "繁体中文", "英文", "日文", "韩文"}).Style(s.Width(116), s.Height(28))
+		})
+
+		a.settingsRow("使用 OCR.space 在线识别", "开启后将当前图片发送至 OCR.space 云端接口", false, func() {
+			ui.Checkbox(a.cloudOCR, "").Label("使用 OCR.space 在线识别")
+		})
+
+		// Only reveal API Key field when Cloud OCR is actually enabled!
+		ui.Show(a.cloudOCR, func() {
+			ui.Box().Style(s.Width(s.Fill), s.Padding(0, 14, 12, 14)).Children(func() {
+				ui.TextInput(a.ocrKey).Password(true).Placeholder("输入 OCR.space API Key").Label("OCR.space API Key").Style(s.Width(s.Fill), s.Height(29), s.FontSize(12))
+			})
+		})
+	})
+
+	a.settingsGroup("关于与更新", func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(12, 14), s.Gap(10)).Children(func() {
+			ui.Row().Style(s.Align(s.Center)).Children(func() {
+				ui.Column().Style(s.Grow(1), s.Gap(2)).Children(func() {
+					ui.Text("Picman 2.0 (Apple Silicon)").Style(s.FontSize(12.5), s.FontWeight(s.Weight(600)), s.TextColor(tok.TextStrong))
+					ui.Text(a.updateMessage).Style(s.FontSize(11), s.TextColor(tok.Muted), s.Width(s.Fill))
+				})
+			})
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				a.action("检查更新", "RefreshCw", a.CheckUpdates).Style(s.Width(0), s.Grow(1), s.Height(28)).Disabled(a.updateBusy)
+				a.action("发布页面", "Download", func() {
+					if err := mygo.Shell.OpenExternal(releasePage); err != nil {
+						a.Toast(err.Error())
+					}
+				}).Style(s.Width(0), s.Grow(1), s.Height(28))
+				a.action("配置文件", "FolderOpen", func() {
+					a.FlushPrefs()
+					_ = darwin.RevealInFinder(a.settingsPath)
+				}).Style(s.Width(0), s.Grow(1), s.Height(28))
+			})
+		})
+	})
+}
+
 func (a *AppState) folderChecks(height float32) {
 	if a.catalog == nil || len(a.catalog.Folders) < 2 {
 		return

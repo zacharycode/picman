@@ -107,6 +107,7 @@ func (a *AppState) resetWorkspace() {
 	a.ocrRunning.Set(false)
 	a.sortOpen.Set(false)
 	a.filterOpen.Set(false)
+	a.libraryMenuOpen.Set(false)
 	a.metrics.Set(cacheMetrics{})
 	a.CancelThumbnailGeneration()
 	a.ocrSeq++
@@ -133,6 +134,7 @@ func (a *AppState) resetWorkspace() {
 	a.activeKind.Set("")
 	a.thumbFilter.Set(ThumbFilterAll)
 	a.colorIndex.Set(-1)
+	a.customColorHex.Set("")
 	a.progress.Set(0)
 	a.thumbProgress.Set("")
 }
