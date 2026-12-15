@@ -1,0 +1,274 @@
+package uiapp
+
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/transfer"
+	"github.com/egoist/mygo/ui"
+)
+
+// View constructs the exact 2-row shell of original Picman v0.1.97:
+// Row 1: 38px global top bar (traffic lights + Inspector toggle + Settings)
+// Row 2: Sidebar (218px) | Center Assets Pane (ViewToolbar + TagBar + MultiSelectBar + GPU Grid + StatusBar) | Inspector (202px)
+func (a *AppState) View() {
+	a.ctx = ui.Current()
+	a.ApplyTheme()
+
+	a.lightbox.InitAnimations()
+	a.bindWorkspace()
+
+	// Trim GPU texture & Lightbox caches when window is hidden to save RAM & battery
+	ui.Effect(func() {
+		if a.ctx.WindowHidden().Get() {
+			a.texCache.TrimTo(64 * 1024 * 1024)
+			if !a.lightbox.IsOpen() {
+				a.lightbox.ClearCache()
+			}
+			a.FlushPrefs()
+		}
+	})
+
+	// Reactive filter recomputation whenever any filter or sort signal changes
+	ui.WatchFunc(func() bool {
+		_ = a.navSection.Get()
+		_ = a.activeFolder.Get()
+		_ = a.activeTag.Get()
+		_ = a.activeKind.Get()
+		_ = a.thumbFilter.Get()
+		_ = a.searchQuery.Get()
+		_ = a.colorIndex.Get()
+		_ = a.colorMinShare.Get()
+		_ = a.sortField.Get()
+		_ = a.sortDesc.Get()
+		return true
+	}, func(_, _ bool) { a.RecomputeFilter() }, nil)
+
+	// Global keyboard shortcuts (guarding text inputs via FocusTakesText)
+	ui.Shortcut(0, ui.KeyEscape, func() {
+		if a.activeModal.Peek() != ModalNone {
+			a.closeDialog()
+			return
+		}
+		if a.filterOpen.Peek() || a.sortOpen.Peek() {
+			a.filterOpen.Set(false)
+			a.sortOpen.Set(false)
+			return
+		}
+		if a.lightbox.IsOpen() {
+			a.lightbox.Close()
+			return
+		}
+		if a.navSection.Peek() == NavTrash {
+			clear(a.trashSelected)
+			a.trashRev.Update(func(v uint64) uint64 { return v + 1 })
+			return
+		}
+		a.ClearSelection()
+	})
+
+	ui.Shortcut(0, ui.KeySpace, func() {
+		if a.ctx.FocusTakesText() || a.activeModal.Peek() != ModalNone || a.navSection.Peek() == NavTrash {
+			return
+		}
+		if a.lightbox.IsOpen() {
+			a.lightbox.Close()
+			return
+		}
+		vp := a.primaryVis.Peek()
+		if vp < 0 && len(a.visibleIdx) > 0 {
+			a.SelectSingle(0)
+			vp = 0
+		}
+		if vp >= 0 {
+			if rect, ok := a.gallery.TileWindowRect(vp); ok {
+				a.lightbox.Open(vp, rect)
+			}
+		}
+	})
+
+	ui.Shortcut(0, ui.KeyEnter, func() {
+		if (a.activeModal.Peek() == ModalCollect || a.activeModal.Peek() == ModalMove) && !a.ctx.FocusTakesText() {
+			a.confirmDestination()
+			return
+		}
+		if a.ctx.FocusTakesText() || a.activeModal.Peek() != ModalNone || a.lightbox.IsOpen() || a.navSection.Peek() == NavTrash {
+			return
+		}
+		vp := a.primaryVis.Peek()
+		if vp < 0 && len(a.visibleIdx) > 0 {
+			a.SelectSingle(0)
+			vp = 0
+		}
+		if vp >= 0 {
+			if rect, ok := a.gallery.TileWindowRect(vp); ok {
+				a.lightbox.Open(vp, rect)
+			}
+		}
+	})
+
+	for _, k := range []ui.Key{ui.KeyLeft, ui.KeyRight, ui.KeyUp, ui.KeyDown} {
+		for _, mods := range []ui.Modifiers{0, ui.Shift} {
+			ui.Shortcut(mods, k, func() {
+				if a.ctx.FocusTakesText() || a.navSection.Peek() == NavTrash {
+					return
+				}
+				vertical := k == ui.KeyUp || k == ui.KeyDown
+				delta := 1
+				if k == ui.KeyUp || k == ui.KeyLeft {
+					delta = -1
+				}
+				if (a.activeModal.Peek() == ModalCollect || a.activeModal.Peek() == ModalMove) && vertical {
+					a.stepFolder(delta)
+					return
+				}
+				if a.activeModal.Peek() != ModalNone {
+					return
+				}
+				if a.lightbox.IsOpen() {
+					if !vertical {
+						a.lightbox.Step(delta)
+					}
+					return
+				}
+				if vertical == (a.axis.Peek() == "上下键") {
+					a.gallery.StepSelection(delta, 0, mods == ui.Shift)
+				}
+			})
+		}
+	}
+	for _, k := range []ui.Key{ui.KeyUp, ui.KeyDown} {
+		ui.Shortcut(ui.Cmd, k, func() {
+			if a.ctx.FocusTakesText() || a.activeModal.Peek() != ModalNone || a.navSection.Peek() == NavTrash || a.lightbox.IsOpen() || len(a.visibleIdx) == 0 {
+				return
+			}
+			pos := 0
+			if k == ui.KeyDown {
+				pos = len(a.visibleIdx) - 1
+			}
+			a.SelectSingle(pos)
+			a.gallery.ScrollToTile(pos)
+		})
+	}
+	ui.Shortcut(ui.Cmd, ui.KeyW, func() {
+		a.FlushPrefs()
+		if a.window != nil {
+			a.window.Hide()
+		}
+	})
+	ui.Shortcut(ui.Cmd, ui.KeyEnter, func() {
+		if a.activeModal.Peek() == ModalNone {
+			a.CommitNotePrimary()
+		}
+	})
+
+	ui.Shortcut(ui.Cmd, ui.KeyA, func() {
+		if !a.ctx.FocusTakesText() && a.activeModal.Peek() == ModalNone && !a.lightbox.IsOpen() {
+			if a.navSection.Peek() == NavTrash {
+				for _, it := range a.trashItems {
+					a.trashSelected[it.ID] = true
+				}
+				a.trashRev.Update(func(v uint64) uint64 { return v + 1 })
+				return
+			}
+			a.SelectAllVisible()
+		}
+	})
+	ui.Shortcut(ui.Cmd, ui.KeyC, func() {
+		if !a.ctx.FocusTakesText() && a.activeModal.Peek() == ModalNone {
+			if a.navSection.Peek() != NavTrash {
+				a.CopyPrimaryToClipboard()
+			}
+		}
+	})
+	ui.Shortcut(ui.Cmd, ui.KeyV, func() {
+		if !a.ctx.FocusTakesText() && a.activeModal.Peek() == ModalNone {
+			a.PasteFromClipboard()
+		}
+	})
+	ui.Shortcut(ui.Cmd, ui.KeyO, func() {
+		a.PickAndOpenLibrary()
+	})
+
+	ui.Shortcut(ui.Cmd, ui.KeyEqual, func() {
+		if a.lightbox.IsOpen() {
+			a.lightbox.ZoomBy(1.25)
+		} else {
+			a.AdjustThumbSize(10)
+		}
+	})
+	ui.Shortcut(ui.Cmd, ui.KeyMinus, func() {
+		if a.lightbox.IsOpen() {
+			a.lightbox.ZoomBy(0.8)
+		} else {
+			a.AdjustThumbSize(-10)
+		}
+	})
+	for _, key := range []ui.Key{ui.Key0, ui.KeyMinus, ui.KeyEqual} {
+		ui.Shortcut(0, key, func() {
+			if a.activeModal.Peek() != ModalNone || a.ctx.FocusTakesText() || !a.lightbox.IsOpen() {
+				return
+			}
+			switch key {
+			case ui.Key0:
+				a.lightbox.ResetZoom()
+			case ui.KeyMinus:
+				a.lightbox.ZoomBy(.8)
+			case ui.KeyEqual:
+				a.lightbox.ZoomBy(1.25)
+			}
+		})
+	}
+	ui.Shortcut(ui.Cmd, ui.Key0, func() {
+		if a.lightbox.IsOpen() {
+			a.lightbox.ResetZoom()
+		}
+	})
+
+	fill := s.Of(s.Width(s.Fill), s.Height(s.Fill))
+
+	ui.ZStack().OnDataDrop(transfer.DropOptions{Formats: collectFormats}, func(drop transfer.Drop) { a.acceptData(drop.Data) }).OnFileDrop(a.OpenCollectForFiles).Style(fill, s.Background(s.Palette.Background)).Children(func() {
+		// Static token values (including all painter icons) must be read again
+		// when the user changes appearance or macOS switches day/night mode.
+		ui.DynamicOn(func() bool { return a.ctx.Theme().Dark }, func(_ bool) {
+			// Two-row original app-shell: 38px global-bar + main-area
+			ui.Column().Style(fill).Children(func() {
+				a.renderGlobalTopBar()
+
+				ui.Row().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip)).Children(func() {
+					a.renderSidebar()
+					a.resizer("调整左侧栏宽度", a.sidebarWidth, false, false)
+
+					// Center Workspace
+					ui.ZStack().Style(s.Grow(1), s.Height(s.Fill), s.Background(func() s.Color { return a.tokens().Bg }), s.Overflow(s.Clip)).Children(func() {
+						ui.Show(func() bool { return a.navSection.Get() != NavTrash }, func() {
+							ui.Column().Style(fill).Children(func() {
+								a.renderViewToolbar()
+								a.renderTagBar()
+								a.renderMultiSelectBar()
+								a.gallery.Render()
+								a.renderStatusBar()
+							})
+							a.renderSortAndFilterPopovers()
+						})
+
+						ui.Show(func() bool { return a.navSection.Get() == NavTrash }, func() {
+							a.renderTrashView()
+						})
+					})
+
+					ui.Show(func() bool { return a.navSection.Get() != NavTrash }, func() { a.renderInspector() })
+				})
+			})
+
+		})
+		// Hero Shared-Element Lightbox overlay
+		a.lightbox.Render()
+
+		// Right-slide Settings Drawer & Dialog Modals
+		a.renderModals()
+
+		// Toast notifications
+		ui.ToastViewport(func(v ui.Element) {
+			v.Style(s.Position(s.Absolute), s.Bottom(32), s.Left(300))
+		})
+	})
+}

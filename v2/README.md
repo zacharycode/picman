@@ -1,0 +1,53 @@
+# Picman 原生版
+
+`v2/` 是面向 Apple Silicon 的 macOS 试用版。使用 Go 1.27.3、MyGo v1.0.0-beta.11 和 Metal 绘制窗口，发行构建使用 `CGO_ENABLED=0`。原版 React 和 Tauri 工程保留在仓库根目录，供逐页对照和文件兼容测试使用。
+
+## 启动与打包
+
+在 macOS 上安装 Go 和 Xcode 命令行工具后，从仓库根目录执行以下命令。
+
+```sh
+cd v2
+CGO_ENABLED=0 go run ./cmd/picman
+CGO_ENABLED=0 go run ./cmd/picman -library="/path/to/images"
+./scripts/build-macos-app.sh
+```
+
+打包脚本在 `build/native.XXXXXXXX/` 下新建独立目录，输出 Picman.app 和 arm64 安装镜像。脚本执行本机临时签名、签名校验和镜像校验。该构建未经 Developer ID 签名和 Apple 公证。调试驱动仅在带 `-tags e2e` 的测试构建中启用，发行构建排除自动化插件。
+
+## 浏览与编辑
+
+- 首次启动且没有可恢复的资源库时，应用在本机设置目录的 `Examples/DesignAssets` 中生成六张示例图片。示例库是可写副本，后续启动会保留改动。
+- 用 ⌘O 选择资源库，用 ⌘1、⌘2、⌘3 切换自适应、瀑布流和列表。拖动分隔线改变侧栏尺寸，用 ⌘I 隐藏或显示详情。双击、空格或回车打开大图。用左右键切换，按 0 重置缩放。
+- 可按目录、标签、关键字、文件类型和缩略图状态筛选。右键点筛选按钮可按主色或收藏筛选。详情栏支持标签、收藏、备注和文字识别。
+- 用 ⌘ 或 Shift 多选。拖入图片或按 ⌘V 采集，确认目标后才写入文件。旋转和批处理会改写原图，建议先用示例库试用。默认 ⌘⌫ 移入资源库回收站，清空后无法从应用恢复。
+- 偏好设置支持主题、快捷键、选择方向、采集开关、目录索引、缩略图重试与手动清理。标准缩略图最长边 240 像素，缓存不设容量上限。
+
+## 文件和隐私
+
+资源库遵循 [原版文件约定](../docs/LIBRARY_FORMAT.md)。根目录下的 `.picman/settings.json` 保存库配置，文件夹内的 `.picman.folder.json` 保存标签、收藏、备注及采集来源。`.picman/cache/` 保存可重建的索引和缩略图。`.picman/trash/` 包含已删除的原图和恢复信息。请勿把回收站当作缓存清理。
+
+两个版本共用 `~/Library/Application Support/app.picman.desktop/settings.json`。兼容测试采用两个版本轮流打开同一资源库的方式，未验证两个版本同时写入。
+
+文字识别默认在本机使用 Apple Vision。只有启用 OCR.space 并发起识别时，才会将待识别图像以 JPEG 形式发送到该服务。API 密钥以明文写入当前用户的设置文件，文件权限为 `0600`。
+
+未配置原生更新源时，手动检查更新会查询 GitHub Releases，并提供发布页入口。构建时同时提供 `PICMAN_UPDATE_FEED` 和 `PICMAN_UPDATE_KEY` 才会启用 MyGo 签名更新。不要将 Tauri 更新包用作 MyGo 更新包。
+
+## 回归测试
+
+在 `v2/` 下执行。常规运行在缺少压力库时会跳过对应测试。竞态检测需要启用 CGO，发行版不依赖它。
+
+```sh
+CGO_ENABLED=0 go vet ./...
+CGO_ENABLED=0 go test -p 1 -count=1 ./...
+QA="$(mktemp -d "${TMPDIR:-/tmp}/picman-test.XXXXXXXX")"
+node ../scripts/create-stress-library.mjs --output="$QA/stress" --count=25000 --folders=120
+export PICMAN_STRESS_LIBRARY="$QA/stress"
+PICMAN_UI_SHOTS="$QA/screens" CGO_ENABLED=0 go test -p 1 -count=1 -v ./...
+CGO_ENABLED=1 go test -race -p 1 -count=1 ./...
+./scripts/check-v1.sh
+```
+
+`PICMAN_UI_SHOTS` 保存 MyGo 测试渲染器生成的页面截图。真实 Metal 窗口可用 `go build -tags e2e -o "$QA/PicmanQA" ./cmd/picman` 配合 MyGo 自动化工具检查。请使用独立的 HOME 和测试资源库。
+
+`check-v1.sh` 需要 Rust、Cargo 和 Python 3。它在临时目录构建原版后端，依次执行原版写入、Go 读写和原版复读，覆盖索引、缩略图、回收站以及附加信息。测试结束会清理临时后端与测试库。
