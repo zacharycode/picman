@@ -531,7 +531,7 @@ func TestServiceContracts(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/latest":
-			w.Write([]byte(`{"tag_name":"v2.1.3"}`))
+			w.Write([]byte(`{"tag_name":"v99.0.0"}`))
 		case "/old":
 			w.Write([]byte(`{"tag_name":"v0.1.97"}`))
 		case "/ocr":
@@ -546,7 +546,7 @@ func TestServiceContracts(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	if msg, e := checkRelease(srv.URL + "/latest"); e != nil || !strings.Contains(msg, "2.1.3") {
+	if msg, e := checkRelease(srv.URL + "/latest"); e != nil || !strings.Contains(msg, "99.0.0") {
 		t.Fatal(msg, e)
 	}
 	if msg, e := checkRelease(srv.URL + "/old"); e != nil || !strings.Contains(msg, "暂无") {

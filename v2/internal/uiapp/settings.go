@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"picman"
 	"picman/internal/darwin"
 )
 
@@ -149,7 +150,7 @@ func (a *AppState) renderSettingsDrawer() {
 						navItem("about", "ScanText", "识别与关于")
 
 						ui.Spacer()
-						ui.Text("Picman 2.0").Style(s.FontSize(11), s.TextColor(tok.Muted), s.Padding(0, 8))
+						ui.Text("Picman "+picman.Version).Style(s.FontSize(11), s.TextColor(tok.Muted), s.Padding(0, 8))
 					})
 
 				// ── Right Settings Pane ──
@@ -420,7 +421,7 @@ func (a *AppState) renderSettingsAboutTab() {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(12, 14), s.Gap(10)).Children(func() {
 			ui.Row().Style(s.Align(s.Center)).Children(func() {
 				ui.Column().Style(s.Grow(1), s.Gap(2)).Children(func() {
-					ui.Text("Picman 2.0 (Apple Silicon)").Style(s.FontSize(12.5), s.FontWeight(s.Weight(600)), s.TextColor(tok.TextStrong))
+					ui.Text("Picman "+picman.BuildLabel()+" · Apple Silicon").Tooltip("版本 "+picman.Version+"，构建 "+picman.Build+"，提交 "+picman.Commit).Style(s.FontSize(12.5), s.FontWeight(s.Weight(600)), s.TextColor(tok.TextStrong))
 					ui.Text(a.updateMessage).Style(s.FontSize(11), s.TextColor(tok.Muted), s.Width(s.Fill))
 				})
 			})

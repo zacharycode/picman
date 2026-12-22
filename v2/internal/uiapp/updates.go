@@ -7,13 +7,16 @@ import (
 	"github.com/egoist/mygo/plugins/updater"
 	"io"
 	"net/http"
+	"picman"
 	"strconv"
 	"strings"
 	"time"
 )
 
 const releasePage = "https://github.com/zacharycode/picman/releases"
-const Version = "2.0.0"
+
+// Version is the app's version, from VERSION at the module root.
+var Version = picman.Version
 
 func checkRelease(endpoint string) (string, error) {
 	client := http.Client{Timeout: 12 * time.Second}

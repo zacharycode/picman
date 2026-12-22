@@ -9,20 +9,29 @@ APP_DIR="$BUILD_DIR/Picman.app"
 BIN_PATH="$APP_DIR/Contents/MacOS/Picman"
 RES_DIR="$APP_DIR/Contents/Resources"
 DMG_STAGE="$BUILD_DIR/dmg-stage"
-DMG_PATH="$BUILD_DIR/Picman-2.0.0-arm64.dmg"
+# VERSION is the one place the version lives. The build number is the commit
+# count, so every build from a newer commit sorts after the ones before it.
+VERSION="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION")"
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "VERSION must look like 2.1.0, got '$VERSION'" >&2; exit 1; }
+BUILD_NUMBER="$(git -C "$ROOT_DIR" rev-list --count HEAD)"
+COMMIT="$(git -C "$ROOT_DIR" rev-parse --short HEAD)"
+if [[ -n "$(git -C "$ROOT_DIR" status --porcelain -- .)" ]]; then
+  COMMIT="$COMMIT-dirty"
+fi
+DMG_PATH="$BUILD_DIR/Picman-$VERSION-arm64.dmg"
 
 # Only the temporary staging folder from this build is disposable.
 trap 'python3 -c "import shutil,sys; shutil.rmtree(sys.argv[1],ignore_errors=True)" "$DMG_STAGE"' EXIT
 mkdir -p "$APP_DIR/Contents/MacOS" "$RES_DIR" "$DMG_STAGE"
 
-LDFLAGS="-s -w -X github.com/egoist/mygo.production=1"
+LDFLAGS="-s -w -X github.com/egoist/mygo.production=1 -X picman.Build=$BUILD_NUMBER -X picman.Commit=$COMMIT"
 
 if [[ -n "${PICMAN_UPDATE_FEED:-}" || -n "${PICMAN_UPDATE_KEY:-}" ]]; then
   : "${PICMAN_UPDATE_FEED:?Missing update feed URL}" "${PICMAN_UPDATE_KEY:?Missing update verification key}"
   LDFLAGS="$LDFLAGS -X github.com/egoist/mygo.packageUpdateFeed=$PICMAN_UPDATE_FEED -X github.com/egoist/mygo.packageUpdateKey=$PICMAN_UPDATE_KEY"
 fi
 
-echo "Building Picman v2 Apple Silicon arm64 (GOARM64=v8.2,lse, CGO_ENABLED=0)..."
+echo "Building Picman $VERSION (build $BUILD_NUMBER, $COMMIT) Apple Silicon arm64 (GOARM64=v8.2,lse, CGO_ENABLED=0)..."
 (
   cd "$ROOT_DIR"
   CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 GOARM64=v8.2,lse go build \
@@ -56,7 +65,7 @@ elif [ -f "$REPO_ROOT/src-tauri/icons/icon.icns" ]; then
 fi
 
 cp "$ROOT_DIR/internal/uiapp/lucide.LICENSE" "$RES_DIR/lucide.LICENSE"
-cat > "$APP_DIR/Contents/Info.plist" <<'EOF'
+cat > "$APP_DIR/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -78,9 +87,9 @@ cat > "$APP_DIR/Contents/Info.plist" <<'EOF'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>2.0.0</string>
+  <string>$VERSION</string>
   <key>CFBundleVersion</key>
-  <string>200</string>
+  <string>$BUILD_NUMBER</string>
   <key>LSMinimumSystemVersion</key>
   <string>13.0</string>
   <key>NSMicrophoneUsageDescription</key>
@@ -99,7 +108,7 @@ codesign --verify --deep --strict "$APP_DIR"
 
 cp -R "$APP_DIR" "$DMG_STAGE/Picman.app"
 ln -s /Applications "$DMG_STAGE/Applications"
-hdiutil create -volname "Picman 2.0" -srcfolder "$DMG_STAGE" -format UDZO "$DMG_PATH" >/dev/null
+hdiutil create -volname "Picman $VERSION" -srcfolder "$DMG_STAGE" -format UDZO "$DMG_PATH" >/dev/null
 hdiutil verify "$DMG_PATH" >/dev/null
 
 echo "Built Apple Silicon App & DMG:"
