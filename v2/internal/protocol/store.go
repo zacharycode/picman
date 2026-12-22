@@ -53,6 +53,11 @@ func ThumbnailsDir(root string) string {
 	return filepath.Join(CacheDir(root), ThumbnailsDirName)
 }
 
+// AtomicWriteFile is atomicWriteFile for other packages that store files in a library.
+func AtomicWriteFile(path string, data []byte, perm os.FileMode) error {
+	return atomicWriteFile(path, data, perm)
+}
+
 // atomicWriteFile writes data to a sibling temp file, fsyncs it, and atomically renames.
 func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
 	dir := filepath.Dir(path)

@@ -15,8 +15,9 @@ import (
 
 // TextIndex holds the text recognized inside each image (OCR), so the search box finds
 // images by the words they show. It is derived data: it lives in
-// .picman/cache/text-index.jsonl, is never synced, and is rebuilt from the images when
-// missing or when the recognizer changes.
+// .picman/cache/text-index.jsonl and is rebuilt from the images when missing or when the
+// recognizer changes. This file stays on this Mac; what it holds reaches other devices
+// through the shared index (sharedindex.go).
 //
 // Entries are keyed by relative path and remember the file's size and modification
 // time; an entry whose file changed no longer matches and the image is read again. A
@@ -121,6 +122,13 @@ func (x *TextIndex) current(a *AssetRecord) *textEntry {
 		return nil
 	}
 	return e
+}
+
+// lookup is current with locking, for readers outside a matcher.
+func (x *TextIndex) lookup(a *AssetRecord) *textEntry {
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	return x.current(a)
 }
 
 // Text returns the recognized text of an asset and whether the asset has been read.

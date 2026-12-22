@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -88,8 +89,12 @@ func (a *AppState) scheduleTextIndex() {
 		a.textIndex = nil
 		a.textIdxSeq++
 		seq := a.textIdxSeq
+		assets, device := slices.Clone(a.catalog.Assets), a.deviceID()
 		go func() {
 			x := library.LoadTextIndex(root)
+			if device != "" {
+				library.ImportSharedText(x, device, assets) // read once per library, not once per Mac
+			}
 			a.ctx.Post(func() {
 				if seq != a.textIdxSeq || a.catalog == nil || a.catalog.Root != root {
 					return
@@ -123,6 +128,7 @@ func (a *AppState) runTextIndex() {
 	a.textIdxDone.Set(done)
 	a.textIdxWithText.Set(withText)
 	if len(todo) == 0 || !a.textIdxEnabled.Peek() || a.textIdxPaused.Peek() {
+		a.scheduleSharedIndex()
 		go x.Save() // persist pruned or carried-over entries
 		return
 	}
@@ -209,11 +215,15 @@ func (a *AppState) textIndexWorker(ctx context.Context, x *library.TextIndex, to
 				if f > 0 && strings.TrimSpace(a.searchQuery.Peek()) != "" {
 					a.RecomputeFilter()
 				}
+				if n > 0 {
+					a.scheduleSharedIndex()
+				}
 			}
 			if final {
 				a.textIdxRunning.Set(false)
 				a.textIdxStatus.Set("")
 				a.textIdxCancel = nil
+				a.scheduleSharedIndex()
 				if a.textIdxReplan {
 					a.textIdxReplan = false
 					a.runTextIndex()
@@ -309,6 +319,7 @@ func (a *AppState) rememberRecognizedText(r library.AssetRecord, text string) {
 			a.textIdxWithText.Update(func(v int) int { return v + 1 })
 		}
 	}
+	a.scheduleSharedIndex()
 	go x.Save()
 }
 
@@ -317,6 +328,7 @@ func (a *AppState) closeTextIndex() {
 	if x := a.textIndex; x != nil {
 		_ = x.Save()
 	}
+	a.flushSharedIndex()
 }
 
 // textIndexSummary describes the index for the settings page.

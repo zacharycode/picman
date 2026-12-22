@@ -14,6 +14,7 @@ const (
 	CatalogFileName       = "catalog.jsonl"
 	ThumbnailsDirName     = "thumbnails"
 	TrashDirName          = "trash"
+	SyncDirName           = "sync"
 	TrashIndexFileName    = "trash.json"
 	CatalogSchemaName     = "picman.catalog"
 	CatalogSchemaVersion  = 1

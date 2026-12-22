@@ -39,6 +39,9 @@ Picman 只有一个不可退让的原则：文件是真相源，软件只是文�
 DesignAssets/
   .picman/
     settings.json
+    sync/
+      mac-0123456789ab/
+        00.jsonl … 3f.jsonl
     cache/
       catalog.jsonl
       thumbnails/
@@ -64,7 +67,10 @@ Dropbox、iOS 文件授权和外部客户端同步或访问以下内容：
 素材文件
 .picman/settings.json
 **/.picman.folder.json
+.picman/sync/**
 ```
+
+`.picman/sync` 保存各设备算好的图片文字、尺寸和主色，手机端（iospic）由此直接搜索，不必重新识别。每台设备只写自己的子目录，不会互相冲突。
 
 以下内容是每台设备自己的派生数据，不应参与同步：
 

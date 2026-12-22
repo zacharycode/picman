@@ -41,6 +41,10 @@ func StartWatcher(ctx context.Context, root string, onChange func(WatchChange)) 
 			if slash == ".picman/cache" || strings.HasPrefix(slash, ".picman/cache/") {
 				return true
 			}
+			// Written by Picman itself (and by other devices); read when a library opens.
+			if slash == ".picman/sync" || strings.HasPrefix(slash, ".picman/sync/") {
+				return true
+			}
 			if slash == ".picman/trash" || strings.HasPrefix(slash, ".picman/trash/") {
 				return true
 			}

@@ -81,6 +81,7 @@ type CollectDraft struct {
 type AppState struct {
 	workspaceState
 	textIndexState
+	sharedIndexState
 	bridgeState
 	recorderState
 	ctx    *ui.Context
@@ -559,6 +560,12 @@ func (a *AppState) OpenLibrarySync(root string) {
 	a.scanSeq++
 	seq := a.scanSeq
 
+	if a.sharedPending { // the previous library still owes its shared index
+		a.sharedPending = false
+		if write := a.sharedIndexWrite(); write != nil {
+			a.saveWrites.Go(write)
+		}
+	}
 	a.catalog = cat
 	a.texCache.SetLibraryRoot(abs)
 	folder, tag := "/", ""

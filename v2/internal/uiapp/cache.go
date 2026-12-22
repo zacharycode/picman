@@ -83,6 +83,7 @@ func (a *AppState) saveCatalog(c *library.Catalog) {
 	if c == nil {
 		return
 	}
+	a.scheduleSharedIndex()
 	copyCat := library.Catalog{Root: c.Root, Assets: slices.Clone(c.Assets)}
 	a.saveSeq++
 	seq := a.saveSeq
