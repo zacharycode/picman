@@ -35,6 +35,18 @@ func TestRecordingSettings(t *testing.T) {
 		}
 	}
 
+	// A click without permission opens a dialog every time, never just a
+	// status-bar line.
+	a.activeModal.Set(ModalRecordAccess)
+	v.Advance(50 * time.Millisecond)
+	for _, want := range []string{"需要屏幕录制权限", "重置授权", "重新打开 Picman"} {
+		if !v.HasText(want) {
+			t.Fatalf("permission dialog lacks %q", want)
+		}
+	}
+	capturePage(t, v, "go-record-access")
+	a.closeDialog()
+
 	// Defaults, then a change that must reach the settings file.
 	if a.recQuality.Peek() != "标准" || a.recSize.Peek() != "原始分辨率" || a.recFPS.Peek() != "30 帧/秒" || a.recCodec.Peek() != "HEVC（体积最小）" {
 		t.Fatalf("defaults %q %q %q %q", a.recQuality.Peek(), a.recSize.Peek(), a.recFPS.Peek(), a.recCodec.Peek())

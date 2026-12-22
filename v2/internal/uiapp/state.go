@@ -67,6 +67,7 @@ const (
 	ModalExport         ActiveModal = "export"
 	ModalCompress       ActiveModal = "compress"
 	ModalCompressReport ActiveModal = "compress_report"
+	ModalRecordAccess   ActiveModal = "record_access"
 )
 
 type CollectDraft struct {

@@ -105,8 +105,14 @@ type GalleryState struct {
 	dimsCache  map[uint64]string
 
 	// Scroll velocity/direction tracking for predictive prefetch
-	lastVisY  float32
-	scrollDir int // +1 down, -1 up, 0 idle
+	lastVisY float32
+
+	// The image a reflow keeps at the top of the view (see ensureLayout),
+	// while the view stays where the reflow put it (anchorY).
+	anchorKeep     int
+	anchorKeepFrac float32
+	anchorY        float32
+	scrollDir      int // +1 down, -1 up, 0 idle
 
 	frameGen   uint64
 	hoveredVis int
@@ -132,6 +138,7 @@ func NewGalleryState(app *AppState) *GalleryState {
 		hoveredVis:       -1,
 		pendingSingleVis: -1,
 		cols:             4,
+		anchorKeep:       -1,
 		shapeCache:       make(map[textShapeKey]shapedText, 256),
 		dimsCache:        make(map[uint64]string, 64),
 		lastPrioStart:    -1,
@@ -162,6 +169,55 @@ const (
 	listPadBottom float32 = 22
 )
 
+// tileSpan returns the top and height of the card at visible position i, as
+// the current layout places it.
+func (g *GalleryState) tileSpan(i int) (y, h float32) {
+	if g.layoutMode == ViewAdaptive {
+		cols := max(1, g.cols)
+		return adaptivePadTop + float32(i/cols)*(g.cardH+g.gapY), g.cardH + g.gapY
+	}
+	if i < len(g.tiles) {
+		return g.tiles[i].Y, g.tiles[i].H + g.gapY
+	}
+	return 0, 0
+}
+
+// anchorAt returns the first card at the top edge y of the view, and how far
+// down that card (0..1) the edge is.
+func (g *GalleryState) anchorAt(y float32) (int, float32) {
+	n := g.layoutCount
+	if g.layoutMode == ViewAdaptive {
+		cols := max(1, g.cols)
+		step := g.cardH + g.gapY
+		if step <= 0 {
+			return -1, 0
+		}
+		row := int(max(0, y-adaptivePadTop) / step)
+		i := min(row*cols, n-1)
+		ty, th := g.tileSpan(i)
+		return i, min(1, max(0, (y-ty)/th))
+	}
+	best := -1
+	for i := 0; i < len(g.tiles) && i < n; i++ {
+		t := g.tiles[i]
+		if t.Y <= y && y < t.Y+t.H+g.gapY {
+			best = i
+			break
+		}
+		if best < 0 && t.Y >= y {
+			best = i
+		}
+	}
+	if best < 0 {
+		return -1, 0
+	}
+	ty, th := g.tileSpan(best)
+	if th <= 0 {
+		return best, 0
+	}
+	return best, min(1, max(0, (y-ty)/th))
+}
+
 func (g *GalleryState) ensureLayout(width float32, mode ViewMode, thumbSize float32, rev uint64, indices []int) {
 	showCaptions := g.app.showCaptions.Peek()
 	if width < 220 {
@@ -177,6 +233,34 @@ func (g *GalleryState) ensureLayout(width float32, mode ViewMode, thumbSize floa
 		showCaptions == g.layoutCaptions && rev == g.layoutRev && len(indices) == g.layoutCount {
 		return
 	}
+	// A reflow of the same items (the window resized, the tile size or the
+	// captions changed) keeps the image at the top of the view where it was,
+	// as Photos and Finder do. Kept in pixels instead, the scroll offset lands
+	// on other rows once the column count changes, and the whole grid seems
+	// to jump with every column added or dropped.
+	anchor, anchorFrac := -1, float32(0)
+	if mode == g.layoutMode && mode != ViewList && rev == g.layoutRev && len(indices) == g.layoutCount && g.layoutCount > 0 && g.lastVisY > 0 && g.scroll != nil {
+		if g.anchorKeep >= 0 && abs32(g.lastVisY-g.anchorY) < 1 {
+			// Still the same resize, not scrolled since: the same image,
+			// or a drag across several column counts drifts row by row.
+			anchor, anchorFrac = g.anchorKeep, g.anchorKeepFrac
+		} else {
+			anchor, anchorFrac = g.anchorAt(g.lastVisY)
+		}
+	}
+	defer func() {
+		if anchor < 0 {
+			return
+		}
+		y, h := g.tileSpan(anchor)
+		top := max(0, y+anchorFrac*h)
+		if top != g.lastVisY {
+			// Applied after this layout, before the frame is painted.
+			g.scroll.ScrollTo(0, top)
+			g.lastVisY = top
+		}
+		g.anchorKeep, g.anchorKeepFrac, g.anchorY = anchor, anchorFrac, top
+	}()
 	g.layoutWidth = width
 	g.layoutTile = thumbSize
 	g.layoutMode = mode
@@ -1455,4 +1539,11 @@ func (g *GalleryState) Render() {
 				})
 			})
 	})
+}
+
+func abs32(v float32) float32 {
+	if v < 0 {
+		return -v
+	}
+	return v
 }

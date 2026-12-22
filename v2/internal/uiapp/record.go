@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -44,6 +45,8 @@ type recorderState struct {
 	recState  *ui.Signal[screenrec.State]
 	recClock  *ui.Signal[string]
 	recTicker chan struct{}
+
+	recAccessReset *ui.Signal[bool] // the permission dialog's 重置授权 ran
 
 	recQuality, recSize, recFPS, recCodec *ui.Signal[string]
 	recCursor, recSystemAudio, recMic     *ui.Signal[bool]
@@ -89,6 +92,7 @@ func (a *AppState) initRecorder() {
 	a.recorderState = recorderState{
 		recState:       ui.NewSignal(screenrec.Idle),
 		recClock:       ui.NewSignal(""),
+		recAccessReset: ui.NewSignal(false),
 		recQuality:     ui.NewSignal(pick(recQualityLabels, recQualityValues, screenrec.Quality(p.Quality), 1)),
 		recSize:        ui.NewSignal(pick(recSizeLabels, recSizeValues, p.Resolution, 0)),
 		recFPS:         ui.NewSignal(pick(recFPSLabels, recFPSValues, p.FPS, 1)),
@@ -206,13 +210,14 @@ func (a *AppState) ToggleRecording(display int64) {
 	})
 	switch {
 	case errors.Is(err, screenrec.ErrNoPermission):
-		a.Toast("需要屏幕录制权限：请在系统提示或「系统设置 › 隐私与安全性 › 录屏与系统录音」中允许 Picman，然后重新打开 Picman")
+		// Every click says so: a status-bar line alone looks like nothing happened.
+		a.activeModal.Set(ModalRecordAccess)
 	case errors.Is(err, screenrec.ErrNoMicrophone):
-		a.Toast("没有麦克风权限：请在「系统设置 › 隐私与安全性 › 麦克风」中允许 Picman，或在录屏设置中关闭麦克风")
+		a.recordNotice("没有麦克风权限：请在「系统设置 › 隐私与安全性 › 麦克风」中允许 Picman，或在录屏设置中关闭麦克风")
 	case errors.Is(err, screenrec.ErrBusy):
-		a.Toast("正在录屏")
+		a.recordNotice("正在录屏")
 	case errors.Is(err, screenrec.ErrNoDisplay):
-		a.Toast("这块屏幕已断开")
+		a.recordNotice("这块屏幕已断开")
 	case err != nil:
 		a.ToastError("开始录屏", err)
 	}
@@ -558,14 +563,63 @@ func (a *AppState) renderSettingsRecordTab() {
 		allowed, _ := a.recImpl.Permission(false)
 		sub := "已允许"
 		if !allowed {
-			sub = "未允许：第一次录屏时系统会询问，也可以在系统设置中打开；授权后需重新打开 Picman"
+			sub = "未允许：在系统设置中打开后重新打开 Picman。系统设置里已是打开状态时，那是旧版本的授权，点「重置授权」后再打开一次"
 		}
 		a.settingsRow("屏幕录制权限", sub, false, func() {
 			if !allowed {
+				a.action("重置授权", "", a.resetRecordAccess).Style(s.Height(28), s.Padding(0, 10))
 				a.action("打开系统设置", "", func() { _ = mygo.Shell.OpenExternal(screenCaptureSettingsURL) }).Style(s.Height(28), s.Padding(0, 10))
 			}
 		})
 	})
 
 	hint("录制中每 2 秒落盘一次：断电、死机或强制退出时，最多丢失最后几秒，下次打开 Picman 会自动恢复。磁盘空间不足 1 GB、电量低于 5% 或电脑睡眠时会自动停止并保存。快捷键 ⌘⇧R 开始/停止，菜单栏上也有计时和停止按钮。")
+}
+
+// recordNotice shows msg as a toast as well as in the status bar: it answers
+// a click on the record button, which must never look ignored.
+func (a *AppState) recordNotice(msg string) {
+	a.statusMsg.Set(msg)
+	if a.ctx != nil {
+		a.ctx.Toast(msg)
+	}
+}
+
+// bundleID is CFBundleIdentifier in scripts/build-macos-app.sh.
+const bundleID = "app.picman.desktop"
+
+// resetRecordAccess forgets every screen recording grant macOS holds for
+// Picman. A grant belongs to the exact build that got it unless the app is
+// signed with a lasting identity, so after an update System Settings can
+// show Picman as allowed while this build is not: switching it on again
+// does nothing until the stale entry is gone.
+func (a *AppState) resetRecordAccess() {
+	if out, err := exec.Command("/usr/bin/tccutil", "reset", "ScreenCapture", bundleID).CombinedOutput(); err != nil {
+		a.recordNotice("无法重置授权：" + strings.TrimSpace(string(out)) + "。请在系统设置的列表里选中 Picman，点「−」移除后再试")
+		_ = mygo.Shell.OpenExternal(screenCaptureSettingsURL)
+		return
+	}
+	if r, err := a.recorder(); err == nil {
+		_, _ = r.Permission(true) // asks again, as for a new app
+	}
+	a.recAccessReset.Set(true)
+	_ = mygo.Shell.OpenExternal(screenCaptureSettingsURL)
+}
+
+func (a *AppState) modalRecordAccess() {
+	a.modalCard(460, func() {
+		ui.Text("需要屏幕录制权限").Style(s.FontSize(14), s.FontWeight(s.Bold))
+		hint("在「系统设置 › 隐私与安全性 › 录屏与系统录音」中打开 Picman 的开关，然后重新打开 Picman。")
+		hint("如果那里的 Picman 已经是打开状态，那是旧版本留下的授权，这个版本用不了。点「重置授权」清掉它，再把开关打开一次。")
+		ui.Show(a.recAccessReset.Get, func() {
+			hint("已重置。请在系统设置里打开 Picman 的开关，然后点「重新打开 Picman」。")
+		})
+		line(func() {
+			a.action("取消", "", a.closeDialog)
+			ui.Spacer()
+			a.action("重置授权", "", a.resetRecordAccess)
+			a.action("打开系统设置", "", func() { _ = mygo.Shell.OpenExternal(screenCaptureSettingsURL) })
+			ui.PrimaryButton("重新打开 Picman").OnClick(func() { mygo.App.Relaunch() })
+		})
+	})
 }

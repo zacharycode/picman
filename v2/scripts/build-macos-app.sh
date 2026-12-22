@@ -103,7 +103,26 @@ cat > "$APP_DIR/Contents/Info.plist" <<EOF
 EOF
 
 xattr -cr "$APP_DIR" 2>/dev/null || true
-codesign --force --deep --sign - "$APP_DIR"
+# Sign with a lasting identity. macOS ties privacy grants (screen recording,
+# microphone) to the signature's designated requirement: an ad-hoc signature's
+# is the build's own hash, so every new build counted as a new app and lost the
+# screen recording grant, while System Settings still showed Picman allowed.
+# A certificate's requirement (bundle id + certificate) stays the same from
+# build to build. PICMAN_SIGN_IDENTITY picks one ("-" forces ad-hoc);
+# otherwise the first Developer ID Application, else Apple Development,
+# identity in the keychain.
+SIGN_ID="${PICMAN_SIGN_IDENTITY:-}"
+if [[ -z "$SIGN_ID" ]]; then
+  IDS="$(security find-identity -v -p codesigning 2>/dev/null || true)"
+  SIGN_ID="$(grep '"Developer ID Application:' <<<"$IDS" | head -1 | awk '{print $2}')"
+  [[ -n "$SIGN_ID" ]] || SIGN_ID="$(grep '"Apple Development:' <<<"$IDS" | head -1 | awk '{print $2}')"
+fi
+if [[ -z "$SIGN_ID" || "$SIGN_ID" == "-" ]]; then
+  echo "warning: ad-hoc signing: each build will need screen recording permission again" >&2
+  SIGN_ID="-"
+fi
+codesign --force --deep --timestamp=none --sign "$SIGN_ID" "$APP_DIR"
+echo "Signed: $(codesign -dr - "$APP_DIR" 2>&1 | grep designated | cut -c1-160)"
 codesign --verify --deep --strict "$APP_DIR"
 
 cp -R "$APP_DIR" "$DMG_STAGE/Picman.app"

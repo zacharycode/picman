@@ -127,6 +127,8 @@ func (a *AppState) renderModals() {
 						a.modalCollect()
 					case ModalOCR:
 						a.modalOCR()
+					case ModalRecordAccess:
+						a.modalRecordAccess()
 					}
 				})
 			})
