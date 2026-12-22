@@ -82,6 +82,14 @@ final class AreaPicker {
             }
         }
         NSCursor.crosshair.push()
+        // PICMAN_SCREENREC_AUTOPICK=1 (development only): select an area on
+        // the screen under the mouse and press 开始录制 through real window
+        // events, to run the whole start without a person at the machine.
+        if ProcessInfo.processInfo.environment["PICMAN_SCREENREC_AUTOPICK"] == "1",
+           let i = views.firstIndex(where: { $0.displayID == hovered }) {
+            let view = views[i], window = windows[i]
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { view.autoPick(in: window) }
+        }
     }
 
     func hover(_ id: CGDirectDisplayID) {
@@ -96,6 +104,7 @@ final class AreaPicker {
     }
 
     func finish(_ choice: Choice) {
+        rlog("picker finish \(choice) finished=\(finished)")
         guard !finished else { return }
         finished = true
         NSCursor.pop()
@@ -218,6 +227,7 @@ final class PickerView: NSView {
     }
 
     @MainActor @objc private func confirm() {
+        rlog("confirm selection=\(String(describing: selection)) bounds=\(bounds)")
         guard let sel = selection else { return }
         let local = CGRect(x: sel.minX, y: bounds.height - sel.maxY, width: sel.width, height: sel.height)
         let global = sel.offsetBy(dx: screen.frame.minX, dy: screen.frame.minY)
@@ -226,6 +236,27 @@ final class PickerView: NSView {
 
     @MainActor @objc private func cancelPicking() {
         picker?.finish(.cancel)
+    }
+
+    /// Drags out an area and clicks 开始录制, as a person would.
+    func autoPick(in window: NSWindow) {
+        func event(_ type: NSEvent.EventType, _ p: NSPoint) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        let a = NSPoint(x: bounds.midX - 300, y: bounds.midY - 180), b = NSPoint(x: bounds.midX + 301, y: bounds.midY + 183)
+        rlog("autopick drag \(a) -> \(b)")
+        window.sendEvent(event(.leftMouseDown, a))
+        window.sendEvent(event(.leftMouseDragged, b))
+        window.sendEvent(event(.leftMouseUp, b))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
+            guard let button = startButton else { rlog("autopick: no 开始录制 button"); return }
+            let p = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: self)
+            rlog("autopick click 开始录制 at \(p)")
+            NSApp.postEvent(event(.leftMouseUp, p), atStart: false)
+            window.sendEvent(event(.leftMouseDown, p))
+            rlog("autopick click returned")
+        }
     }
 
     /// Leaves the picker: buttons stop sending to this view.

@@ -436,6 +436,7 @@ func (a *AppState) renderSettingsAboutTab() {
 					a.FlushPrefs()
 					_ = darwin.RevealInFinder(a.settingsPath)
 				}).Style(s.Width(0), s.Grow(1), s.Height(28))
+				a.action("运行日志", "FolderOpen", a.revealLog).Tooltip("~/Library/Logs/Picman/Picman.log：出现闪退等问题时，把这个文件发给开发者").Style(s.Width(0), s.Grow(1), s.Height(28))
 			})
 		})
 	})

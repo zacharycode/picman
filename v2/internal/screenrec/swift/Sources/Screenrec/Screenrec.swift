@@ -8,7 +8,36 @@ import ScreenCaptureKit
 // The implementation of package screenrec on macOS. See screenrec.go for the
 // contract and Writer.swift for how a recording reaches the disk.
 
-func makeRecorder() throws -> any Recorder { NativeRecorder() }
+func makeRecorder() throws -> any Recorder {
+    installExceptionLog()
+    return NativeRecorder()
+}
+
+/// Writes a line to stderr, which the app sends to ~/Library/Logs/Picman/
+/// Picman.log: each step of a recording leaves a trace, so a crash on
+/// someone else's Mac shows how far it got.
+func rlog(_ message: @autoclosure () -> String) {
+    let f = DateFormatter()
+    f.dateFormat = "HH:mm:ss.SSS"
+    let line = "\(f.string(from: Date())) [screenrec] \(message())\n"
+    fputs(line, stderr)
+    fflush(stderr)
+}
+
+private nonisolated(unsafe) var previousExceptionHandler: (@convention(c) (NSException) -> Void)?
+private nonisolated(unsafe) var exceptionLogInstalled = false
+
+/// AVFoundation and AppKit report misuse by raising Objective-C exceptions,
+/// which end the app without a Swift error: log them before they do.
+private func installExceptionLog() {
+    guard !exceptionLogInstalled else { return }
+    exceptionLogInstalled = true
+    previousExceptionHandler = NSGetUncaughtExceptionHandler()
+    NSSetUncaughtExceptionHandler { e in
+        rlog("uncaught exception \(e.name.rawValue): \(e.reason ?? "")\n" + e.callStackSymbols.joined(separator: "\n"))
+        previousExceptionHandler?(e)
+    }
+}
 
 private func hostNow() -> CMTime { CMClockGetTime(CMClockGetHostTimeClock()) }
 
@@ -117,8 +146,14 @@ final class NativeRecorder: NSObject, Recorder, SCStreamOutput, SCStreamDelegate
     }
 
     @MainActor func begin(opts: Options, onEvent: @escaping @Sendable (Event) -> Void) throws {
+        rlog("begin display=\(opts.display) fps=\(opts.fps) maxEdge=\(opts.maxLongEdge) codec=\(opts.codec) sysAudio=\(opts.systemAudio) mic=\(opts.microphone) state=\(currentState) screens=\(NSScreen.screens.map { "\($0.displayID):\($0.frame)@\($0.backingScaleFactor)" })")
         guard currentState == .idle else { throw ScreenrecError.busy }
-        guard CGPreflightScreenCaptureAccess() else {
+        // PICMAN_SCREENREC_SKIP_PREFLIGHT=1 (development only) goes on without
+        // permission, to exercise the picker and the start up to the capture,
+        // which then fails as it would for a denied app.
+        let skipPreflight = ProcessInfo.processInfo.environment["PICMAN_SCREENREC_SKIP_PREFLIGHT"] == "1"
+        guard skipPreflight || CGPreflightScreenCaptureAccess() else {
+            rlog("no screen recording permission")
             _ = CGRequestScreenCaptureAccess()
             throw ScreenrecError.noPermission
         }
@@ -141,8 +176,7 @@ final class NativeRecorder: NSObject, Recorder, SCStreamOutput, SCStreamDelegate
             info = Event(kind: .eventState, state: .idle, path: "", message: "", width: 0, height: 0, bitrate: 0, display: "")
         }
         if opts.display != 0 {
-            let id = CGDirectDisplayID(opts.display)
-            guard NSScreen.screens.contains(where: { $0.displayID == id }) else { throw ScreenrecError.noDisplay }
+            guard let id = CGDirectDisplayID(exactly: opts.display), NSScreen.screens.contains(where: { $0.displayID == id }) else { throw ScreenrecError.noDisplay }
             setState(.starting)
             startCapture(display: id, local: nil, global: nil)
             return
@@ -154,6 +188,7 @@ final class NativeRecorder: NSObject, Recorder, SCStreamOutput, SCStreamDelegate
     }
 
     @MainActor private func picked(_ choice: AreaPicker.Choice) {
+        rlog("picked \(choice)")
         picker = nil
         switch choice {
         case .cancel:
@@ -174,6 +209,7 @@ final class NativeRecorder: NSObject, Recorder, SCStreamOutput, SCStreamDelegate
     }
 
     @MainActor private func startCapture(display id: CGDirectDisplayID, local: CGRect?, global: CGRect?) {
+        rlog("startCapture display=\(id) local=\(String(describing: local)) global=\(String(describing: global)) bounds=\(CGDisplayBounds(id)) scale=\(pixelScale(id))")
         displayID = id
         let opts = self.opts
         var codec: AVVideoCodecType = opts.codec == .h264 ? .h264 : .hevc
@@ -214,11 +250,13 @@ final class NativeRecorder: NSObject, Recorder, SCStreamOutput, SCStreamDelegate
                 codec: candidate, systemAudio: opts.systemAudio, microphone: micOn, realtime: true)
             let w2 = SegmentWriter(cfg, queue: media)
             do {
+                rlog("open writer \(w)x\(h) \(candidate.rawValue) bitrate=\(cfg.bitrate)")
                 try media.sync { try w2.open() }
                 writer = w2
                 codec = candidate
                 break
             } catch {
+                rlog("writer failed: \(error)")
                 lastError = error
             }
         }
@@ -244,21 +282,36 @@ final class NativeRecorder: NSObject, Recorder, SCStreamOutput, SCStreamDelegate
         // The frame and the menu bar item come first, so that they can be
         // left out of the recording.
         if let global { areaFrame = AreaFrame(global: global) }
+        rlog("area frame shown, making indicator")
         let indicator = RecordingIndicator(
             elapsed: { [weak self] in self?.elapsed() ?? 0 },
             paused: { [weak self] in self?.currentState == .paused },
             onPause: { [weak self] paused in try? self?.setPaused(paused: paused) },
             onStop: { [weak self] in try? self?.stop() })
         self.indicator = indicator
+        rlog("indicator made; frame window=\((areaFrame as? AreaFrame)?.window.windowNumber ?? 0) indicator window=\(String(describing: indicator.windowNumber))")
         var excluded = Set<CGWindowID>()
-        if let frame = areaFrame as? AreaFrame { excluded.insert(CGWindowID(frame.window.windowNumber)) }
-        if let n = indicator.windowNumber { excluded.insert(CGWindowID(n)) }
+        // Window numbers are Ints, and not always window server IDs: the menu
+        // bar item's is 4294967296 on macOS 26. CGWindowID(n) traps on such a
+        // number and ended the app at every start: keep only those that fit.
+        for n in [(areaFrame as? AreaFrame)?.window.windowNumber, indicator.windowNumber] {
+            if let n, let id = CGWindowID(exactly: n) { excluded.insert(id) }
+        }
 
         Task { @MainActor in
             do {
+                rlog("excluding windows \(excluded); reading shareable content")
                 let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
                 guard let display = content.displays.first(where: { $0.displayID == id }) else { throw ScreenrecError.noDisplay }
-                let filter = SCContentFilter(display: display, excludingWindows: content.windows.filter { excluded.contains($0.windowID) })
+                // Also every window of ours at the menu bar's level or above:
+                // the menu bar item, whose window number is no window ID.
+                let pid = getpid()
+                let statusLayer = Int(CGWindowLevelForKey(.statusWindow))
+                let skip = content.windows.filter {
+                    excluded.contains($0.windowID) || ($0.owningApplication?.processID == pid && $0.windowLayer >= statusLayer)
+                }
+                rlog("excluded \(skip.map { "\($0.windowID)@\($0.windowLayer)" })")
+                let filter = SCContentFilter(display: display, excludingWindows: skip)
                 let conf = SCStreamConfiguration()
                 conf.width = writer.cfg.width
                 conf.height = writer.cfg.height
@@ -280,8 +333,10 @@ final class NativeRecorder: NSObject, Recorder, SCStreamOutput, SCStreamDelegate
                 }
                 if micOn, #available(macOS 15.0, *) { conf.captureMicrophone = true }
 
+                rlog("starting stream \(conf.width)x\(conf.height) sourceRect=\(conf.sourceRect)")
                 let stream = try makeStream(filter: filter, configuration: conf, micOn: micOn)
                 try await stream.startCapture()
+                rlog("stream started")
                 self.stream = stream
                 self.filter = filter
                 self.streamConfig = conf
@@ -311,6 +366,7 @@ final class NativeRecorder: NSObject, Recorder, SCStreamOutput, SCStreamDelegate
     }
 
     @MainActor private func failStart(_ message: String) {
+        rlog("start failed: \(message)")
         let writer = currentWriter
         tearDownUI()
         lock.withLock { liveWriter = nil }
@@ -426,6 +482,7 @@ final class NativeRecorder: NSObject, Recorder, SCStreamOutput, SCStreamDelegate
     /// The system stopped the capture: start it again when the display is
     /// still there, else save what was recorded.
     @MainActor private func streamStopped(_ stopped: SCStream, _ error: Error) {
+        rlog("stream stopped: \(error)")
         guard stopped === stream else { return }
         let s = currentState
         guard s == .recording || s == .paused else { return }
@@ -467,6 +524,7 @@ final class NativeRecorder: NSObject, Recorder, SCStreamOutput, SCStreamDelegate
     }
 
     @MainActor private func finishRecording(note: String) {
+        rlog("finishing \(note)")
         guard let writer = currentWriter else { return }
         let now = hostNow()
         setState(.finishing)

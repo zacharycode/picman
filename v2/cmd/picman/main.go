@@ -34,6 +34,7 @@ func parseLibraryArg(args []string) string {
 }
 
 func main() {
+	setupLog()
 	// Keep Go heap RSS lean on Apple Silicon Unified Memory without GC thrashing.
 	// Decoded thumbnail textures keep a CPU copy in the Go heap, so the soft
 	// limit follows the texture budget plus headroom for the catalog and decode

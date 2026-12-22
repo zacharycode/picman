@@ -138,6 +138,14 @@ func (a *AppState) recorder() (screenrec.Recorder, error) {
 }
 
 func (a *AppState) bindRecorder() {
+	if os.Getenv("PICMAN_SCREENREC_AUTOPICK") == "1" {
+		// Development only: start a recording by itself (see Overlay.swift).
+		time.AfterFunc(2*time.Second, func() {
+			if a.ctx != nil {
+				a.ctx.Post(func() { a.ToggleRecording(0) })
+			}
+		})
+	}
 	ui.Effect(func() {
 		_ = a.recQuality.Get()
 		_ = a.recSize.Get()
@@ -622,4 +630,21 @@ func (a *AppState) modalRecordAccess() {
 			ui.PrimaryButton("重新打开 Picman").OnClick(func() { mygo.App.Relaunch() })
 		})
 	})
+}
+
+// revealLog shows the app's log file (see cmd/picman/logfile.go) in Finder.
+func (a *AppState) revealLog() {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		a.ToastError("打开运行日志", err)
+		return
+	}
+	path := filepath.Join(home, "Library", "Logs", "Picman", "Picman.log")
+	if _, err := os.Stat(path); err != nil {
+		path = filepath.Dir(path)
+		_ = os.MkdirAll(path, 0o755)
+	}
+	if err := darwin.RevealInFinder(path); err != nil {
+		a.ToastError("打开运行日志", err)
+	}
 }

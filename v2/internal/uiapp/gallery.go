@@ -112,7 +112,15 @@ type GalleryState struct {
 	anchorKeep     int
 	anchorKeepFrac float32
 	anchorY        float32
-	scrollDir      int // +1 down, -1 up, 0 idle
+
+	// Column changes: see columns and startMorph.
+	stickyCols int
+	drawn      map[int]ui.Rect // where each tile was drawn last frame (element-local)
+	drawnNext  map[int]ui.Rect
+	morphFrom  map[int]ui.Rect
+	morphAt    time.Time
+	frameNow   time.Time // the time of the last frame painted (Painter.Now)
+	scrollDir  int       // +1 down, -1 up, 0 idle
 
 	frameGen   uint64
 	hoveredVis int
@@ -168,6 +176,75 @@ const (
 	listPadTop    float32 = 4
 	listPadBottom float32 = 22
 )
+
+// colHysteresis is how far past a column threshold the width must go
+// before the column count follows, while the window is being resized.
+const colHysteresis float32 = 18
+
+// morphDur is how long tiles take to glide to their places after the column
+// count changes. Short and decelerating: the grid settles at once, but every
+// image is seen to move rather than to swap places.
+const morphDur = 180 * time.Millisecond
+
+// columns returns how many columns of at least minW, gap apart, fit avail,
+// keeping the current count (stickyCols) until the width is colHysteresis
+// beyond the point where it would change.
+func (g *GalleryState) columns(avail, minW, gap float32) int {
+	fit := func(w float32) int { return max(1, int((w+gap)/(minW+gap))) }
+	cols := fit(avail)
+	if prev := g.stickyCols; prev > 0 && cols != prev {
+		if cols > prev && fit(avail-colHysteresis) <= prev {
+			return prev
+		}
+		if cols < prev && fit(avail+colHysteresis) >= prev {
+			// Narrower than prev columns allow: keep them only if they
+			// still fit at a pinch (a column a few pixels under minW).
+			if colW := (avail - gap*float32(prev-1)) / float32(prev); colW >= minW-colHysteresis {
+				return prev
+			}
+		}
+	}
+	return cols
+}
+
+// startMorph makes the tiles drawn last frame glide from there to their new
+// places (FLIP). shift is how far the view's top moved with the reflow, so a
+// tile starts where it was on the screen. A change during a glide starts
+// from where the tiles are drawn mid-way.
+func (g *GalleryState) startMorph(shift float32) {
+	if len(g.drawn) == 0 {
+		return
+	}
+	if g.morphFrom == nil {
+		g.morphFrom = make(map[int]ui.Rect, len(g.drawn))
+	}
+	clear(g.morphFrom)
+	for i, r := range g.drawn {
+		r.Y += shift
+		g.morphFrom[i] = r
+	}
+	g.morphAt = time.Time{} // the frame that paints it starts the clock
+}
+
+// morphed returns where tile i, laid out at t, is drawn now.
+func (g *GalleryState) morphed(i int, t TileRect, reduce bool) (x, y, w, h float32, moving bool) {
+	x, y, w, h = t.X, t.Y, t.W, t.H
+	if len(g.morphFrom) == 0 || reduce {
+		return
+	}
+	k := float32(g.frameNow.Sub(g.morphAt)) / float32(morphDur)
+	if k >= 1 {
+		clear(g.morphFrom)
+		return
+	}
+	from, ok := g.morphFrom[i]
+	if !ok {
+		return
+	}
+	e := 1 - (1-k)*(1-k)*(1-k) // ease-out cubic
+	lerp := func(a, b float32) float32 { return a + (b-a)*e }
+	return lerp(from.X, x), lerp(from.Y, y), lerp(from.W, w), lerp(from.H, h), true
+}
 
 // tileSpan returns the top and height of the card at visible position i, as
 // the current layout places it.
@@ -239,7 +316,16 @@ func (g *GalleryState) ensureLayout(width float32, mode ViewMode, thumbSize floa
 	// on other rows once the column count changes, and the whole grid seems
 	// to jump with every column added or dropped.
 	anchor, anchorFrac := -1, float32(0)
-	if mode == g.layoutMode && mode != ViewList && rev == g.layoutRev && len(indices) == g.layoutCount && g.layoutCount > 0 && g.lastVisY > 0 && g.scroll != nil {
+	reflow := mode == g.layoutMode && mode != ViewList && rev == g.layoutRev && len(indices) == g.layoutCount && g.layoutCount > 0
+	// Column hysteresis applies while only the width changes: dragging the
+	// window edge back and forth near a threshold does not flip the column
+	// count (and every image's place) with each pixel.
+	g.stickyCols = 0
+	if reflow && thumbSize == g.layoutTile && showCaptions == g.layoutCaptions {
+		g.stickyCols = g.cols
+	}
+	prevCols, prevTop := g.cols, g.lastVisY
+	if reflow && g.lastVisY > 0 && g.scroll != nil {
 		if g.anchorKeep >= 0 && abs32(g.lastVisY-g.anchorY) < 1 {
 			// Still the same resize, not scrolled since: the same image,
 			// or a drag across several column counts drifts row by row.
@@ -248,6 +334,11 @@ func (g *GalleryState) ensureLayout(width float32, mode ViewMode, thumbSize floa
 			anchor, anchorFrac = g.anchorAt(g.lastVisY)
 		}
 	}
+	defer func() {
+		if reflow && g.cols != prevCols {
+			g.startMorph(g.lastVisY - prevTop)
+		}
+	}()
 	defer func() {
 		if anchor < 0 {
 			return
@@ -293,7 +384,7 @@ func (g *GalleryState) ensureLayout(width float32, mode ViewMode, thumbSize floa
 			gapX, gapY, textH = 12, 12, 0
 		}
 		avail := max(140, width-adaptivePadX*2)
-		cols := max(1, int((avail+gapX)/(max(178, thumbSize+34)+gapX)))
+		cols := g.columns(avail, max(178, thumbSize+34), gapX)
 		colW := float32(int((avail - gapX*float32(cols-1)) / float32(cols)))
 		cardH := colW*0.75 + textH
 		g.cols = cols
@@ -324,7 +415,7 @@ func (g *GalleryState) ensureLayout(width float32, mode ViewMode, thumbSize floa
 	}
 
 	avail := max(140, width-masonryPadX*2)
-	cols := max(1, int((avail+gapX)/(max(124, thumbSize)+gapX)))
+	cols := g.columns(avail, max(124, thumbSize), gapX)
 	colW := float32(int((avail - gapX*float32(cols-1)) / float32(cols)))
 	g.cols = cols
 	g.colW = colW
@@ -857,6 +948,16 @@ func (g *GalleryState) Draw(p *ui.Painter, r ui.Rect) {
 		g.heldNext = append(g.heldNext, heldTile{bmp: bmp, rect: rect, fill: fill, cover: cover, radius: radius})
 	}
 
+	reduceMotion := p.ReduceMotion()
+	g.frameNow = p.Now()
+	if g.morphAt.IsZero() {
+		g.morphAt = g.frameNow
+	}
+	morphing := false
+	if g.drawnNext == nil {
+		g.drawnNext = make(map[int]ui.Rect, 128)
+	}
+	clear(g.drawnNext)
 	drawTile := func(i int, t TileRect) {
 		catIdx := t.CatalogIdx
 		if catIdx < 0 || catIdx >= len(assets) {
@@ -866,7 +967,11 @@ func (g *GalleryState) Draw(p *ui.Painter, r ui.Rect) {
 		isSel := g.app.selectedSet[i]
 		isHov := canHover && i == g.hoveredVis
 
-		drawX, drawY, drawW, drawH := t.X, t.Y, t.W, t.H
+		drawX, drawY, drawW, drawH, moving := g.morphed(i, t, reduceMotion)
+		if moving {
+			morphing = true
+		}
+		g.drawnNext[i] = ui.Rect{X: drawX, Y: drawY, W: drawW, H: drawH}
 		dimsStr := g.dimsString(string(asset.Kind), asset.Width, asset.Height)
 
 		if mode == ViewList {
@@ -1096,6 +1201,10 @@ func (g *GalleryState) Draw(p *ui.Painter, r ui.Rect) {
 	}
 
 	g.lastDrawnStart, g.lastDrawnEnd = start, end
+	g.drawn, g.drawnNext = g.drawnNext, g.drawn
+	if morphing {
+		p.AnimationFrame()
+	}
 	if j := g.app.activeJob; j != nil && end <= len(g.app.visibleIDs) && (start != g.lastPrioStart || end != g.lastPrioEnd) {
 		g.lastPrioStart, g.lastPrioEnd = start, end
 		j.prioritize(g.app.visibleIDs[start:end])

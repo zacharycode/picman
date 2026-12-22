@@ -237,6 +237,9 @@ final class SegmentWriter: @unchecked Sendable {
         }
         guard let buffer = pauseOffset == .zero ? sb : retimed(sb, by: pauseOffset) else { return }
         if !part.started {
+            if let px = CMSampleBufferGetImageBuffer(sb) {
+                rlog("first frame \(CVPixelBufferGetWidth(px))x\(CVPixelBufferGetHeight(px)) into \(part.url.lastPathComponent)")
+            }
             part.writer.startSession(atSourceTime: adjusted)
             part.started = true
             part.startPTS = adjusted
