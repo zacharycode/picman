@@ -88,11 +88,14 @@ func TestPicmanV2FullUserFlowHeadless(t *testing.T) {
 	if !app.lightbox.IsOpen() || app.lightbox.prog.Peek() < 0.98 {
 		t.Fatalf("expected lightbox open and settled within 190ms, prog=%v", app.lightbox.prog.Peek())
 	}
+	app.lightbox.ZoomBy(2)
+	tester.Advance(200 * time.Millisecond)
 	app.lightbox.Step(1)
-	tester.Advance(32 * time.Millisecond)
-	if app.lightbox.visPos.Peek() != 1 {
-		t.Fatalf("expected lightbox at index 1, got %d", app.lightbox.visPos.Peek())
+	// Prev/next is instant: no slide, no cross-fade, zoom back to fit at once.
+	if app.lightbox.visPos.Peek() != 1 || app.lightbox.slideX.Peek() != 0 || app.lightbox.zoom.Peek() != 1 || app.lightbox.prevBmp != nil {
+		t.Fatalf("step not instant: pos=%d slide=%v zoom=%v fading=%v", app.lightbox.visPos.Peek(), app.lightbox.slideX.Peek(), app.lightbox.zoom.Peek(), app.lightbox.prevBmp != nil)
 	}
+	tester.Advance(16 * time.Millisecond)
 	app.lightbox.Close()
 	tester.Advance(190 * time.Millisecond)
 	if app.lightbox.IsOpen() || app.lightbox.prog.Peek() > 0.02 {

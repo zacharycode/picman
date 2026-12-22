@@ -99,13 +99,23 @@ final class AreaPicker {
         guard !finished else { return }
         finished = true
         NSCursor.pop()
-        for window in windows {
-            window.orderOut(nil)
-            window.close()
+        // finish runs inside a click or key event of one of these windows
+        // (the 开始录制 button, a click on a screen, Return or Esc). Freeing
+        // the window or its view there leaves AppKit, still returning through
+        // that window's sendEvent, with freed objects: a crash. Hide them now;
+        // close, free them and go on once the event has been handled.
+        for window in windows { window.orderOut(nil) }
+        for view in views { view.detach() }
+        let windows = self.windows, views = self.views
+        self.windows = []
+        self.views = []
+        let done = self.done
+        DispatchQueue.main.async {
+            withExtendedLifetime((windows, views)) {
+                for window in windows { window.close() }
+                done(choice)
+            }
         }
-        windows = []
-        views = []
-        done(choice)
     }
 }
 
@@ -216,6 +226,13 @@ final class PickerView: NSView {
 
     @MainActor @objc private func cancelPicking() {
         picker?.finish(.cancel)
+    }
+
+    /// Leaves the picker: buttons stop sending to this view.
+    func detach() {
+        picker = nil
+        startButton?.target = nil
+        cancelButton?.target = nil
     }
 
     private func setConfirming(_ on: Bool) {
@@ -348,7 +365,8 @@ final class AreaFrame {
 
     func close() {
         window.orderOut(nil)
-        window.close()
+        let window = self.window
+        DispatchQueue.main.async { window.close() }
     }
 
     private final class FrameView: NSView {
@@ -411,8 +429,10 @@ final class RecordingIndicator: NSObject {
 
     func showFinishing() {
         finishing = true
-        item.menu = nil
         refresh()
+        // Called from this menu's own 停止并保存 item: change the menu once
+        // it has closed.
+        DispatchQueue.main.async { [item] in item.menu = nil }
     }
 
     func refresh() {
@@ -438,6 +458,9 @@ final class RecordingIndicator: NSObject {
     func close() {
         timer?.invalidate()
         timer = nil
-        NSStatusBar.system.removeStatusItem(item)
+        // May run from this item's own menu: remove it after the menu closes.
+        let item = self.item
+        item.menu?.cancelTracking()
+        DispatchQueue.main.async { NSStatusBar.system.removeStatusItem(item) }
     }
 }

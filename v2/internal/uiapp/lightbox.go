@@ -49,7 +49,7 @@ const (
 
 // LightboxState implements a Sooty-style native Spacebar Detail Preview with:
 //   - Theme-adaptive opaque studio canvas (Light / Dark / Checkerboard backdrop switcher)
-//   - Crisp 150ms Shared-Element Hero fly-out/fly-back + 110ms horizontal slide on prev/next
+//   - Crisp 150ms Shared-Element Hero fly-out/fly-back ; prev/next switch instantly
 //   - Floating frosted-glass bottom control pill (Zoom / 1:1 / Rotate / OCR / Backdrop)
 //   - Collapsible right-side Detail Inspector (⌘I) sharing live 5-color OKLab palette, tags & notes
 //   - Two-finger trackpad horizontal swipe, pinch/wheel zoom, double-click 2x toggle, drag pan
@@ -288,16 +288,13 @@ func (l *LightboxState) Step(delta int) {
 	}
 }
 
-// stepTo shows visible position next with a directional glide.
+// stepTo shows visible position next at once: no glide, no cross-fade, so
+// holding an arrow key flips through images as fast as they can be drawn.
+// The next image's thumbnail shows in the same frame until its full preview
+// is decoded (see loadAndPrefetch).
 func (l *LightboxState) stepTo(next int) {
 	delta := next - l.visPos.Peek()
-	if delta != 0 && l.open.Peek() {
-		if cur := l.bmp.Peek(); cur != nil && l.stageRect.W > 0 {
-			l.prevBmp = cur
-			l.prevRect = ui.Rect{X: l.stageRect.X, Y: l.stageRect.Y - TopBarHeight, W: l.stageRect.W, H: l.stageRect.H}
-			l.swapAt = time.Now()
-		}
-	}
+	l.prevBmp = nil
 	if delta > 0 {
 		l.lastDir = 1
 	} else if delta < 0 {
@@ -310,19 +307,10 @@ func (l *LightboxState) stepTo(next int) {
 		l.srcRect = rect
 	}
 	if l.zoom != nil {
-		// Restrained step: the previous image fades out while the next one glides
-		// 14 px into place and fades in (see the stage's cross-fade).
-		if l.slideX != nil {
-			if delta > 0 {
-				l.slideX.Jump(14)
-			} else {
-				l.slideX.Jump(-14)
-			}
-			l.slideX.Set(0)
-		}
-		l.zoom.Set(1)
-		l.panX.Set(0)
-		l.panY.Set(0)
+		l.slideX.Jump(0)
+		l.zoom.Jump(1)
+		l.panX.Jump(0)
+		l.panY.Jump(0)
 	}
 	l.loadAndPrefetch(next)
 }
