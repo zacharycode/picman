@@ -12,13 +12,24 @@ import (
 type WatchChangeKind int
 
 const (
+	// WatchAssetsChanged: the directories in WatchChange.Folders changed.
 	WatchAssetsChanged WatchChangeKind = iota
+	// WatchSettingsOnly: only .picman/settings.json changed.
 	WatchSettingsOnly
+	// WatchEverything: the root itself changed or the system lost events; rescan all.
+	WatchEverything
 )
+
+// WatchChange is one debounced batch of watcher hints.
+type WatchChange struct {
+	Kind     WatchChangeKind
+	Settings bool     // .picman/settings.json may have changed too
+	Folders  []string // catalog folder slashes ("/A/B") for WatchAssetsChanged
+}
 
 // StartWatcher watches a Picman library recursively using MyGo's native FSEvents watcher
 // with 250ms debouncing, ignoring .picman/cache and .picman/trash to prevent refresh loops.
-func StartWatcher(ctx context.Context, root string, onChange func(WatchChangeKind)) (func(), error) {
+func StartWatcher(ctx context.Context, root string, onChange func(WatchChange)) (func(), error) {
 	watchCtx, cancel := context.WithCancel(ctx)
 	w, err := mygo.WatchFiles(watchCtx, root, mygo.FileWatchOptions{
 		Recursive: true,
@@ -56,20 +67,8 @@ func StartWatcher(ctx context.Context, root string, onChange func(WatchChangeKin
 			if len(events) == 0 {
 				continue
 			}
-			onlySettings := true
-			for _, ev := range events {
-				rel := filepath.ToSlash(ev.Path)
-				if rel != ".picman" && rel != ".picman/settings.json" {
-					onlySettings = false
-					break
-				}
-			}
 			if onChange != nil {
-				if onlySettings {
-					onChange(WatchSettingsOnly)
-				} else {
-					onChange(WatchAssetsChanged)
-				}
+				onChange(classifyHints(events))
 			}
 		}
 	}()
@@ -78,4 +77,33 @@ func StartWatcher(ctx context.Context, root string, onChange func(WatchChangeKin
 		cancel()
 		_ = w.Close()
 	}, nil
+}
+
+func classifyHints(events []mygo.FileEvent) WatchChange {
+	var ch WatchChange
+	var dirs []string
+	for _, ev := range events {
+		rel := strings.Trim(filepath.ToSlash(ev.Path), "/")
+		switch {
+		case rel == "" || rel == ".":
+			// The root changed directly, or the system lost events: look at everything.
+			ch.Kind = WatchEverything
+		case rel == ".picman" || strings.HasPrefix(rel, ".picman/"):
+			ch.Settings = true
+		default:
+			dirs = append(dirs, rel)
+		}
+	}
+	if ch.Kind == WatchEverything {
+		return ch
+	}
+	ch.Folders = NormalizeHintFolders(dirs)
+	if len(ch.Folders) == 0 {
+		if ch.Settings {
+			ch.Kind = WatchSettingsOnly
+		}
+		return ch
+	}
+	ch.Kind = WatchAssetsChanged
+	return ch
 }

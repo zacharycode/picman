@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -52,10 +53,10 @@ func (c *Catalog) FindIndexByID(id string) int {
 	return -1
 }
 
-// ApplyFolderOrder sorts Folders according to .picman/settings.json folderOrder.
+// ApplyFolderOrder sorts Folders according to pinned status and .picman/settings.json folderOrder.
 func (c *Catalog) ApplyFolderOrder(order []string) {
 	c.order = order
-	if len(order) == 0 || len(c.Folders) <= 2 {
+	if (len(order) == 0 && len(c.pinned) == 0) || len(c.Folders) <= 2 {
 		return
 	}
 	rank := make(map[string]int, len(order))
@@ -70,6 +71,10 @@ func (c *Catalog) ApplyFolderOrder(order []string) {
 		if b.Path == "/" {
 			return false
 		}
+		pa, pb := c.pinned[a.Path], c.pinned[b.Path]
+		if pa != pb {
+			return pa
+		}
 		ra, oka := rank[a.Path]
 		rb, okb := rank[b.Path]
 		if oka && okb {
@@ -83,6 +88,51 @@ func (c *Catalog) ApplyFolderOrder(order []string) {
 		}
 		return a.Path < b.Path
 	})
+}
+
+func (c *Catalog) ApplyPinnedFolders(pinned []string) {
+	if len(pinned) == 0 {
+		c.pinned = nil
+	} else {
+		m := make(map[string]bool, len(pinned))
+		for _, p := range pinned {
+			if p != "" && p != "/" {
+				m[p] = true
+			}
+		}
+		c.pinned = m
+	}
+	c.ApplyFolderOrder(c.order)
+}
+
+func (c *Catalog) IsPinnedFolder(path string) bool {
+	return c.pinned[path]
+}
+
+func (c *Catalog) TogglePinFolder(path string) (bool, error) {
+	if path == "" || path == "/" {
+		return false, nil
+	}
+	settings, err := protocol.ReadLibrarySettings(c.Root)
+	if err != nil {
+		return false, err
+	}
+	nextPinned := !c.pinned[path]
+	out := make([]string, 0, len(settings.PinnedFolders)+1)
+	for _, p := range settings.PinnedFolders {
+		if p != path && p != "" && p != "/" {
+			out = append(out, p)
+		}
+	}
+	if nextPinned {
+		out = append(out, path)
+	}
+	settings.PinnedFolders = out
+	if err := protocol.WriteLibrarySettings(c.Root, settings); err != nil {
+		return false, err
+	}
+	c.ApplyPinnedFolders(out)
+	return nextPinned, nil
 }
 
 func (c *Catalog) SaveFolderOrder(order []string) error {
@@ -108,24 +158,65 @@ func (c *Catalog) updateAssetMeta(assetIdx int, tagsChanged bool, mutate func(m 
 	if assetIdx < 0 || assetIdx >= len(c.Assets) {
 		return errors.New("asset index out of range")
 	}
-	asset := &c.Assets[assetIdx]
-	dir := filepath.Dir(asset.SourcePath)
-	fm, err := protocol.ReadFolderMetadata(dir)
-	if err != nil {
-		return err
-	}
-	entry := fm.Assets[asset.Name]
-	mutate(&entry)
-	if entry.IsEmpty() {
-		delete(fm.Assets, asset.Name)
-	} else {
-		fm.Assets[asset.Name] = entry
-	}
-	if err := protocol.WriteFolderMetadata(dir, fm); err != nil {
-		return err
-	}
+	_, err := c.updateMetaBatch([]int{assetIdx}, tagsChanged, func(_ int, m *protocol.AssetMetadata) { mutate(m) })
+	return err
+}
 
+// UpdateMetaBatch applies mutate to every asset in indices, reading and writing each
+// folder's .picman.folder.json once. It returns how many assets were updated; on a
+// write error the folders written before it keep their changes.
+func (c *Catalog) UpdateMetaBatch(indices []int, mutate func(idx int, m *protocol.AssetMetadata)) (int, error) {
+	return c.updateMetaBatch(indices, true, mutate)
+}
+
+func (c *Catalog) updateMetaBatch(indices []int, tagsChanged bool, mutate func(idx int, m *protocol.AssetMetadata)) (int, error) {
+	byDir := make(map[string][]int, 4)
+	var dirs []string
+	for _, idx := range indices {
+		if idx < 0 || idx >= len(c.Assets) {
+			continue
+		}
+		dir := filepath.Dir(c.Assets[idx].SourcePath)
+		if _, ok := byDir[dir]; !ok {
+			dirs = append(dirs, dir)
+		}
+		byDir[dir] = append(byDir[dir], idx)
+	}
+	updated := 0
+	for _, dir := range dirs {
+		fm, err := protocol.ReadFolderMetadata(dir)
+		if err != nil {
+			return updated, fmt.Errorf("读取 %s 的元数据失败：%w", filepath.Base(dir), err)
+		}
+		entries := make(map[int]protocol.AssetMetadata, len(byDir[dir]))
+		for _, idx := range byDir[dir] {
+			name := c.Assets[idx].Name
+			entry := fm.Assets[name]
+			mutate(idx, &entry)
+			if entry.IsEmpty() {
+				delete(fm.Assets, name)
+			} else {
+				fm.Assets[name] = entry
+			}
+			entries[idx] = entry
+		}
+		if err := protocol.WriteFolderMetadata(dir, fm); err != nil {
+			return updated, fmt.Errorf("写入 %s 的元数据失败（请检查文件夹写入权限）：%w", filepath.Base(dir), err)
+		}
+		for idx, entry := range entries {
+			c.syncMeta(&c.Assets[idx], entry)
+			updated++
+		}
+	}
+	if tagsChanged {
+		c.rebuildTagsOnly()
+	}
+	return updated, nil
+}
+
+func (c *Catalog) syncMeta(asset *AssetRecord, entry protocol.AssetMetadata) {
 	asset.Favorite = entry.Favorite
+	asset.Rating = uint8(min(max(entry.Rating, 0), 5))
 	asset.Note = entry.Note
 	if len(entry.Tags) > 0 {
 		tags := make([]string, len(entry.Tags))
@@ -137,10 +228,38 @@ func (c *Catalog) updateAssetMeta(assetIdx int, tagsChanged bool, mutate func(m 
 		asset.Tags = nil
 	}
 	asset.ExtraSearch = buildExtraSearch(asset.Note, asset.Tags)
-	if tagsChanged {
-		c.rebuildTagsOnly()
+	asset.PinyinSearch = buildPinyinSearch(asset.Name, asset.Folder, asset.Note, asset.Tags)
+}
+
+// SetRating sets a 0..5 star rating on every asset in indices.
+func (c *Catalog) SetRating(indices []int, rating int) (int, error) {
+	rating = min(max(rating, 0), 5)
+	return c.updateMetaBatch(indices, false, func(_ int, m *protocol.AssetMetadata) { m.Rating = rating })
+}
+
+// SetFavoriteBatch sets favorite on every asset in indices.
+func (c *Catalog) SetFavoriteBatch(indices []int, fav bool) (int, error) {
+	return c.updateMetaBatch(indices, false, func(_ int, m *protocol.AssetMetadata) { m.Favorite = fav })
+}
+
+// AddTagBatch adds tag to every asset in indices.
+func (c *Catalog) AddTagBatch(indices []int, tag string) (int, error) {
+	clean := strings.TrimSpace(tag)
+	if clean == "" {
+		return 0, nil
 	}
-	return nil
+	return c.updateMetaBatch(indices, true, func(_ int, m *protocol.AssetMetadata) {
+		if !slices.Contains(m.Tags, clean) {
+			m.Tags = append(m.Tags, clean)
+		}
+	})
+}
+
+// RemoveTagBatch removes tag from every asset in indices.
+func (c *Catalog) RemoveTagBatch(indices []int, tag string) (int, error) {
+	return c.updateMetaBatch(indices, true, func(_ int, m *protocol.AssetMetadata) {
+		m.Tags = slices.DeleteFunc(m.Tags, func(t string) bool { return t == tag })
+	})
 }
 
 func (c *Catalog) rebuildTagsOnly() {
@@ -267,6 +386,7 @@ func (c *Catalog) RenameAsset(assetIdx int, newBaseName string) error {
 	asset.SourcePath = destPath
 	asset.Kind, _ = protocol.KindFromExt(cleanName)
 	asset.ExtraSearch = buildExtraSearch(asset.Note, asset.Tags)
+	asset.PinyinSearch = buildPinyinSearch(asset.Name, asset.Folder, asset.Note, asset.Tags)
 	return nil
 }
 
@@ -538,8 +658,23 @@ func (c *Catalog) CollectFiles(paths []string, destFolder string) (int, error) {
 
 // CollectImageBytes saves pasted/collected image bytes into destFolder with optional sourceUrl.
 func (c *Catalog) CollectImageBytes(data []byte, suggestedName, sourceURL, destFolder string) (int, error) {
+	idx, _, err := c.CollectWebImage(data, suggestedName, destFolder, WebSource{ImageURL: sourceURL})
+	return idx, err
+}
+
+// WebSource describes where a collected image came from. ImageURL is stored as
+// sourceUrl; the page fields are kept as extra sidecar keys.
+type WebSource struct {
+	ImageURL  string
+	PageURL   string
+	PageTitle string
+}
+
+// CollectWebImage saves image bytes into destFolder. created is false when an
+// identical file already existed there, in which case idx points at it.
+func (c *Catalog) CollectWebImage(data []byte, suggestedName, destFolder string, src WebSource) (idx int, created bool, err error) {
 	if len(data) == 0 {
-		return 0, errors.New("空的图片数据")
+		return 0, false, errors.New("空的图片数据")
 	}
 	if destFolder == "" {
 		destFolder = "/Inbox"
@@ -554,40 +689,48 @@ func (c *Catalog) CollectImageBytes(data []byte, suggestedName, sourceURL, destF
 	}
 	destDir, dirErr := c.checkedFolder(destFolder)
 	if dirErr != nil {
-		return 0, dirErr
+		return 0, false, dirErr
 	}
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if filepath.Base(suggestedName) != suggestedName || strings.HasPrefix(suggestedName, ".") {
-		return 0, errors.New("无效的文件名")
+		return 0, false, errors.New("无效的文件名")
 	}
 	fm, err := protocol.ReadFolderMetadata(destDir)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	hash := sha256.Sum256(data)
 	if i := c.duplicate(destDir, int64(len(data)), string(hash[:])); i >= 0 {
-		return i, nil
+		return i, false, nil
 	}
 	finalPath, finalName := uniqueDestPath(destDir, suggestedName)
 	f, err := os.OpenFile(finalPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	_, err = f.Write(data)
 	err = errors.Join(err, f.Close())
 	if err != nil {
-		return 0, errors.Join(err, os.Remove(finalPath))
+		return 0, false, errors.Join(err, os.Remove(finalPath))
 	}
 	entry := fm.Assets[finalName]
 	entry.CapturedAt = time.Now().Format("2006-01-02T15:04:05")
-	if sourceURL != "" {
-		entry.SourceURL = sourceURL
+	if src.ImageURL != "" {
+		entry.SourceURL = src.ImageURL
+	}
+	if entry.Extra == nil {
+		entry.Extra = map[string]json.RawMessage{}
+	}
+	for k, v := range map[string]string{"pageUrl": src.PageURL, "pageTitle": src.PageTitle} {
+		if v != "" {
+			entry.Extra[k], _ = json.Marshal(v)
+		}
 	}
 	fm.Assets[finalName] = entry
 	if err := protocol.WriteFolderMetadata(destDir, fm); err != nil {
-		return 0, errors.Join(err, os.Remove(finalPath))
+		return 0, false, errors.Join(err, os.Remove(finalPath))
 	}
 
 	newRel := finalName
@@ -614,5 +757,31 @@ func (c *Catalog) CollectImageBytes(data []byte, suggestedName, sourceURL, destF
 		Swatch:       deterministicSwatch(newRel),
 	})
 	c.rebuildDerivedStats()
-	return len(c.Assets) - 1, nil
+	return len(c.Assets) - 1, true, nil
+}
+
+// DiscardAsset permanently deletes one asset file and its sidecar entry. It
+// only backs the undo of a capture made moments ago, so nothing goes to trash.
+func (c *Catalog) DiscardAsset(idx int) error {
+	if idx < 0 || idx >= len(c.Assets) {
+		return errors.New("素材不存在")
+	}
+	path := c.Assets[idx].SourcePath
+	p := newPlan()
+	if _, err := p.take(path); err != nil {
+		return err
+	}
+	if err := p.commit(nil); err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		dir := filepath.Dir(path)
+		if p.dirty[dir] {
+			err = errors.Join(err, protocol.WriteFolderMetadata(dir, p.before[dir]))
+		}
+		return err
+	}
+	c.Assets = slices.Delete(c.Assets, idx, idx+1)
+	c.rebuildDerivedStats()
+	return nil
 }

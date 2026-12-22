@@ -140,3 +140,51 @@ try data.write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
 		t.Fatalf("expected OCR to contain 'Picman' and '图片管理', got %q", text)
 	}
 }
+
+func TestRecognizeTextForIndexScalesAndSkipsTextless(t *testing.T) {
+	dir := t.TempDir()
+	withText := filepath.Join(dir, "poster.jpg")
+	noText := filepath.Join(dir, "plain.jpg")
+	swiftCode := `
+import AppKit
+func render(_ path: String, _ text: String?) {
+    let w = 4000, h = 3000
+    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    NSGradient(starting: NSColor(calibratedRed: 0.2, green: 0.5, blue: 0.8, alpha: 1), ending: NSColor(calibratedRed: 0.9, green: 0.7, blue: 0.3, alpha: 1))!.draw(in: NSRect(x: 0, y: 0, width: w, height: h), angle: 35)
+    if let text = text {
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 150, weight: .bold), .foregroundColor: NSColor.black]
+        (text as NSString).draw(at: NSPoint(x: 200, y: 1300), withAttributes: attrs)
+    }
+    NSGraphicsContext.restoreGraphicsState()
+    try! rep.representation(using: .jpeg, properties: [.compressionFactor: 0.9])!.write(to: URL(fileURLWithPath: path))
+}
+render(CommandLine.arguments[1], "年终特惠 Summer Sale 50%")
+render(CommandLine.arguments[2], nil)
+`
+	if out, err := exec.Command("swift", "-e", swiftCode, withText, noText).CombinedOutput(); err != nil {
+		t.Skipf("swift test fixture generator unavailable: %v (%s)", err, string(out))
+	}
+
+	start := time.Now()
+	text, err := RecognizeTextForIndex(withText)
+	if err != nil {
+		t.Fatalf("RecognizeTextForIndex(with text): %v", err)
+	}
+	t.Logf("4000x3000 with text: %v -> %q", time.Since(start), text)
+	if !strings.Contains(text, "年终特惠") || !strings.Contains(text, "Summer Sale") {
+		t.Fatalf("expected the poster text, got %q", text)
+	}
+
+	start = time.Now()
+	text, err = RecognizeTextForIndex(noText)
+	if err != nil {
+		t.Fatalf("RecognizeTextForIndex(no text): %v", err)
+	}
+	t.Logf("4000x3000 without text: %v -> %q", time.Since(start), text)
+	if text != "" {
+		t.Fatalf("expected no text, got %q", text)
+	}
+	t.Logf("background work paused reason: %q", BackgroundWorkPaused())
+}

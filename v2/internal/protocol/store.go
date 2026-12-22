@@ -275,6 +275,23 @@ func ReadCatalog(root string) ([]CatalogAsset, bool) {
 						}
 					}
 				}
+				// Thumbnails from the old 384 px long-edge standard are dropped here so the
+				// background generator rebuilds them at the short-edge standard.
+				if thumbValid && a.Width != nil && a.Height != nil && a.ThumbnailWidth != nil && a.ThumbnailHeight != nil &&
+					!ThumbMeetsStandard(int(*a.Width), int(*a.Height), int(*a.ThumbnailWidth), int(*a.ThumbnailHeight)) {
+					thumbValid = false
+				}
+				// Real thumbnails of originals now shown directly are dropped too:
+				// regeneration replaces them with the tiny marker and frees the space.
+				if thumbValid && a.Width != nil && a.Height != nil && a.ThumbnailSizeKB != nil && *a.ThumbnailSizeKB > 1 {
+					w, h := int(*a.Width), int(*a.Height)
+					// Sizes are stored rounded up to KB: take the lower bound, so this
+					// never drops a thumbnail that regeneration would keep (a loop).
+					thumbBytes := int64(*a.ThumbnailSizeKB-1) * 1024
+					if ThumbUseOriginal(a.Kind, w, h, a.Bytes) || ThumbOriginalNotLarger(a.Kind, w, h, a.Bytes, thumbBytes) {
+						thumbValid = false
+					}
+				}
 				if !thumbValid {
 					a.ThumbnailReady = false
 					a.ThumbnailPath = nil

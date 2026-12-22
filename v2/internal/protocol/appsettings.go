@@ -14,6 +14,7 @@ const AppIdentifier = "app.picman.desktop"
 // remaining 100% compatible with Picman v0.1.96's native settings JSON.
 type AppSettings struct {
 	CloudOCR            bool                       `json:"cloudOcr,omitempty"`
+	TextIndexEnabled    *bool                      `json:"textIndexEnabled,omitempty"`
 	FolderPaneHeight    float64                    `json:"folderPaneHeight,omitempty"`
 	DeleteShortcut      string                     `json:"deleteShortcut,omitempty"`
 	SelectionKeyAxis    string                     `json:"selectionKeyAxis,omitempty"`
@@ -37,7 +38,24 @@ type AppSettings struct {
 	ThumbSize           float64                    `json:"thumbSize,omitempty"`
 	ThumbnailQuality    string                     `json:"thumbnailQuality,omitempty"`
 	ViewMode            string                     `json:"viewMode,omitempty"`
+	WebCollectFolder    string                     `json:"webCollectFolder,omitempty"`
+	ScreenRecording     *ScreenRecordingPrefs      `json:"screenRecording,omitempty"`
 	Extra               map[string]json.RawMessage `json:"-"`
+}
+
+// ScreenRecordingPrefs are the screen recorder's settings. Zero values mean
+// the defaults: standard quality, native resolution, 30 fps, HEVC, cursor
+// shown, no audio, saved to ~/Movies/Picman 录屏 and shown in Finder.
+type ScreenRecordingPrefs struct {
+	Quality     string `json:"quality,omitempty"`    // compact | standard | high
+	Resolution  string `json:"resolution,omitempty"` // native | 1080 | 720
+	FPS         int    `json:"fps,omitempty"`
+	Codec       string `json:"codec,omitempty"` // hevc | h264
+	HideCursor  bool   `json:"hideCursor,omitempty"`
+	SystemAudio bool   `json:"systemAudio,omitempty"`
+	Microphone  bool   `json:"microphone,omitempty"`
+	Dir         string `json:"dir,omitempty"`
+	NoReveal    bool   `json:"noReveal,omitempty"`
 }
 
 func DefaultAppSettings() AppSettings {
@@ -63,6 +81,7 @@ func DefaultAppSettings() AppSettings {
 		ThumbSize:         150,
 		ThumbnailQuality:  "standard",
 		ViewMode:          "adaptive",
+		WebCollectFolder:  "/Inbox",
 		Extra:             map[string]json.RawMessage{},
 	}
 }
@@ -86,6 +105,11 @@ func (s *AppSettings) UnmarshalJSON(data []byte) error {
 			_ = json.Unmarshal(v, &s.SelectionKeyAxis)
 		case "cloudOcr":
 			_ = json.Unmarshal(v, &s.CloudOCR)
+		case "textIndexEnabled":
+			var b bool
+			if json.Unmarshal(v, &b) == nil {
+				s.TextIndexEnabled = &b
+			}
 		case "ocrLanguage":
 			_ = json.Unmarshal(v, &s.OCRLanguage)
 		case "ocrApiKey":
@@ -135,6 +159,13 @@ func (s *AppSettings) UnmarshalJSON(data []byte) error {
 			_ = json.Unmarshal(v, &s.ThumbnailQuality)
 		case "viewMode":
 			_ = json.Unmarshal(v, &s.ViewMode)
+		case "webCollectFolder":
+			_ = json.Unmarshal(v, &s.WebCollectFolder)
+		case "screenRecording":
+			var r ScreenRecordingPrefs
+			if json.Unmarshal(v, &r) == nil {
+				s.ScreenRecording = &r
+			}
 		default:
 			s.Extra[k] = v
 		}
@@ -154,6 +185,9 @@ func (s AppSettings) MarshalJSON() ([]byte, error) {
 	out["selectionKeyAxis"] = s.SelectionKeyAxis
 	out["deleteShortcut"] = s.DeleteShortcut
 	out["cloudOcr"] = s.CloudOCR
+	if s.TextIndexEnabled != nil {
+		out["textIndexEnabled"] = *s.TextIndexEnabled
+	}
 	out["ocrApiKey"] = s.OCRAPIKey
 	out["ocrLanguage"] = s.OCRLanguage
 	out["version"] = max(1, s.Version)
@@ -196,6 +230,9 @@ func (s AppSettings) MarshalJSON() ([]byte, error) {
 	if s.SortField != "" {
 		out["sortField"] = s.SortField
 	}
+	if s.WebCollectFolder != "" {
+		out["webCollectFolder"] = s.WebCollectFolder
+	}
 	if s.ThemePref != "" {
 		out["themePref"] = s.ThemePref
 	}
@@ -207,6 +244,9 @@ func (s AppSettings) MarshalJSON() ([]byte, error) {
 	}
 	if s.ViewMode != "" {
 		out["viewMode"] = s.ViewMode
+	}
+	if s.ScreenRecording != nil {
+		out["screenRecording"] = s.ScreenRecording
 	}
 	return json.MarshalIndent(out, "", "  ")
 }

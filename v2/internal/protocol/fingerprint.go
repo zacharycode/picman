@@ -30,7 +30,9 @@ func ThumbnailHash(root, rel string, k AssetKind, quality string, size, modified
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// ThumbPackKey returns a root-independent 32-char hex key for the unified 384px HEIC packfile.
+// ThumbPackKey returns a root-independent 32-char hex key for the unified thumbnail packfile.
+// The key is stable across thumbnail standards; ThumbMeetsStandard decides whether a cached
+// entry must be regenerated (Put replaces the blob under the same key).
 // Moving or renaming the library folder preserves 100% of cached thumbnails!
 func ThumbPackKey(rel string, k AssetKind, size, modified int64) string {
 	h := sha256.New()

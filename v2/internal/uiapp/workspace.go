@@ -50,6 +50,7 @@ type workspaceState struct {
 	ocrID                                                            string
 	ocrSeq                                                           uint64
 	ocrError                                                         *ui.Signal[string]
+	ocrUsingCloud                                                    *ui.Signal[bool]
 	updateBusy                                                       *ui.Signal[bool]
 }
 
@@ -68,12 +69,12 @@ func (a *AppState) initWorkspace(err error) {
 		lang = "简体中文"
 	}
 	a.workspaceState = workspaceState{
-		trashContents: ui.NewSignal(0), collectBusy: ui.NewSignal(false), cloudOCR: ui.NewSignal(p.CloudOCR), prefErr: err, sidebarWidth: ui.NewSignal(max(176, min(p.SidebarWidth, 340))), inspectorWidth: ui.NewSignal(202.0),
+		trashContents: ui.NewSignal(0), collectBusy: ui.NewSignal(false), cloudOCR: ui.NewSignal(p.CloudOCR), prefErr: err, sidebarWidth: ui.NewSignal(max(176, min(p.SidebarWidth, 340))), inspectorWidth: ui.NewSignal(float64(DefaultInspectorW)),
 		folderHeight: ui.NewSignal(max(48, min(p.FolderPaneHeight, 700))), collector: ui.NewSignal(p.CollectorEnabled == nil || *p.CollectorEnabled),
 		axis: ui.NewSignal(axis), ocrLanguage: ui.NewSignal(lang), ocrKey: ui.NewSignal(p.OCRAPIKey), deleteKey: ui.NewSignal(key),
 		folderQuery: ui.NewSignal(""), newFolder: ui.NewSignal(""), updateMessage: ui.NewSignal("从 GitHub Releases 检查 Picman 测试版更新。"), updateBusy: ui.NewSignal(false),
 		trashSelected: map[string]bool{}, checkedFolders: map[string]bool{}, folderRev: ui.NewSignal(0), indexBusy: ui.NewSignal(false),
-		metrics: ui.NewSignal(cacheMetrics{}), failures: map[string]string{}, progress: ui.NewSignal(0.0), ocrError: ui.NewSignal(""),
+		metrics: ui.NewSignal(cacheMetrics{}), failures: map[string]string{}, progress: ui.NewSignal(0.0), ocrError: ui.NewSignal(""), ocrUsingCloud: ui.NewSignal(false),
 	}
 	if a.prefs.ScrollPositions == nil {
 		a.prefs.ScrollPositions = map[string]float64{}
@@ -94,7 +95,10 @@ func (a *AppState) collectPrefs() {
 	}
 	p.DeleteShortcut = strings.NewReplacer("Super", "Meta", "Ctrl", "Control").Replace(a.deleteKey.Peek().Accelerator())
 	p.CloudOCR = a.cloudOCR.Peek()
+	textIndex := a.textIdxEnabled.Peek()
+	p.TextIndexEnabled = &textIndex
 	p.OCRAPIKey = a.ocrKey.Peek()
+	a.collectRecorderPrefs()
 	for code, label := range languageLabels {
 		if label == a.ocrLanguage.Peek() {
 			p.OCRLanguage = code
@@ -235,7 +239,7 @@ func (a *AppState) bindWorkspace() {
 		if kind == "" {
 			kind = "all"
 		}
-		key := strings.Join([]string{a.catalog.Root, a.activeFolder.Get(), tag, string(a.viewMode.Get()), kind, string(a.thumbFilter.Get()), []string{"name", "date", "size", "type"}[a.sortField.Get()], dir}, "\x1f")
+		key := strings.Join([]string{a.catalog.Root, a.activeFolder.Get(), tag, string(a.viewMode.Get()), kind, string(a.thumbFilter.Get()), []string{"name", "date", "size", "type", "rating"}[a.sortField.Get()], dir}, "\x1f")
 		if key != a.scrollKey {
 			a.scrollKey = key
 			a.restoring = true

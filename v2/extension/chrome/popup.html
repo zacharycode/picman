@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  :root { color-scheme: light dark; --muted: #71717a; --line: rgba(127,127,127,.22); }
+  body { margin: 0; width: 290px; font: 13px/1.4 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; }
+  header { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  header img { width: 22px; height: 22px; }
+  header b { flex: 1; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #a1a1aa; }
+  .dot.on { background: #22c55e; } .dot.off { background: #ef4444; }
+  section { padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  .status { color: var(--muted); font-size: 12px; }
+  label.field { display: block; color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+  select { width: 100%; height: 28px; }
+  .check { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+  .hint { color: var(--muted); font-size: 11.5px; padding: 8px 14px 12px; }
+  kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+</style>
+</head>
+<body>
+<header><img src="icons/icon32.png" alt=""><b>Picman 采集</b><span class="dot" id="dot"></span></header>
+<section><div class="status" id="status">正在连接 Picman…</div></section>
+<section id="folderBox" hidden>
+  <label class="field" for="folder">默认保存到</label>
+  <select id="folder"></select>
+</section>
+<section>
+  <label class="check"><input type="checkbox" id="hoverButton"> 鼠标悬停在图片上时显示「存」按钮</label>
+  <label class="check"><input type="checkbox" id="altClick"> <span><kbd>⌥</kbd> + 点击图片直接保存</span></label>
+</section>
+<div class="hint">也可以右键图片 →「保存图片到 Picman」。存好后右下角会出现提示，可以改文件夹或撤销。</div>
+<script src="popup.js"></script>
+</body>
+</html>

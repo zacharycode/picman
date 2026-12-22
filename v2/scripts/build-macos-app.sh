@@ -31,6 +31,24 @@ echo "Building Picman v2 Apple Silicon arm64 (GOARM64=v8.2,lse, CGO_ENABLED=0)..
 )
 chmod 755 "$BIN_PATH"
 
+FW_DIR="$APP_DIR/Contents/Frameworks"
+mkdir -p "$FW_DIR"
+"$ROOT_DIR/scripts/build-codecs.sh" "$BUILD_DIR/codecs" >/dev/null
+# Native codecs (libjpeg-turbo, libjxl, libwebp, jpegli), loaded via purego.
+cp "$BUILD_DIR"/codecs/libpicman_*.dylib "$FW_DIR/"
+mkdir -p "$RES_DIR/licenses"
+for f in "$BUILD_DIR"/codecs/*; do
+  case "$f" in *.dylib) ;; *) cp "$f" "$RES_DIR/licenses/" ;; esac
+done
+
+# Screen recorder: the MyGo native module internal/screenrec (Swift:
+# ScreenCaptureKit + VideoToolbox + AVAssetWriter). MyGo loads it from
+# Contents/Frameworks; without it the recorder reports itself unavailable.
+echo "Building screen recorder (Swift, release)..."
+swift build -c release --arch arm64 --package-path "$ROOT_DIR/internal/screenrec/swift" \
+  --scratch-path "$BUILD_DIR/screenrec" >/dev/null
+cp "$BUILD_DIR/screenrec/release/libScreenrec.dylib" "$FW_DIR/"
+
 if [ -f "$ROOT_DIR/resources/icon.icns" ]; then
   cp "$ROOT_DIR/resources/icon.icns" "$RES_DIR/icon.icns"
 elif [ -f "$REPO_ROOT/src-tauri/icons/icon.icns" ]; then
@@ -65,6 +83,8 @@ cat > "$APP_DIR/Contents/Info.plist" <<'EOF'
   <string>200</string>
   <key>LSMinimumSystemVersion</key>
   <string>13.0</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>录屏时录下你的讲解。</string>
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key>

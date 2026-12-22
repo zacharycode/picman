@@ -9,6 +9,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
+
+	"picman/internal/library"
 )
 
 type shapedText struct {
@@ -44,7 +46,28 @@ const masonryBandH float32 = 512
 //   - Masonry: O(N) shortest-column build with O(1) Y-band spatial index for exact viewport culling & hit-testing.
 //   - Bounded CoreText *text.Layout cache + (W,H) string cache: eliminates ~98% of per-frame text shaping.
 //   - Scroll-direction predictive prefetching: pre-decodes upcoming rows onto GPU before they enter the viewport.
+//
+// heldTile is one tile image as drawn last frame, in viewport coordinates.
+type heldTile struct {
+	bmp    *ui.Bitmap
+	rect   ui.Rect
+	fill   s.Color
+	cover  bool
+	radius float32
+}
+
 type GalleryState struct {
+	// Switching places without a flash: when a new place opens (gateNext), the
+	// grid keeps showing the previous place's tiles (held, captured every frame
+	// in viewport coordinates) until every visible tile of the new place has its
+	// image, then swaps in a single frame — never a half-loaded grid. holdUntil
+	// caps the wait (maxHold) so a slow disk cannot make a click feel stuck.
+	gateNext  bool
+	holding   bool
+	holdUntil time.Time
+	held      []heldTile
+	heldNext  []heldTile
+
 	app      *AppState
 	scroll   *ui.ScrollState
 	canvasEl ui.Element
@@ -95,21 +118,24 @@ type GalleryState struct {
 	lastPrioEnd    int
 
 	// GPU rubber-band marquee drag selection
-	marqueeActive bool
-	marqueeStart  ui.Point
-	marqueeCur    ui.Point
+	marqueeActive    bool
+	marqueeStart     ui.Point
+	marqueeCur       ui.Point
+	marqueeBase      map[int]bool
+	pendingSingleVis int
 }
 
 func NewGalleryState(app *AppState) *GalleryState {
 	return &GalleryState{
-		app:           app,
-		scroll:        ui.NewScrollState(),
-		hoveredVis:    -1,
-		cols:          4,
-		shapeCache:    make(map[textShapeKey]shapedText, 256),
-		dimsCache:     make(map[uint64]string, 64),
-		lastPrioStart: -1,
-		lastPrioEnd:   -1,
+		app:              app,
+		scroll:           ui.NewScrollState(),
+		hoveredVis:       -1,
+		pendingSingleVis: -1,
+		cols:             4,
+		shapeCache:       make(map[textShapeKey]shapedText, 256),
+		dimsCache:        make(map[uint64]string, 64),
+		lastPrioStart:    -1,
+		lastPrioEnd:      -1,
 	}
 }
 
@@ -522,10 +548,10 @@ func (g *GalleryState) ScrollToTile(visPos int) {
 	}
 	if t.Y < curY+16 {
 		target := max(float32(0), t.Y-20)
-		g.scroll.ScrollTo(0, target, ui.Snappy)
+		g.scroll.ScrollTo(0, target, scrollGlide)
 	} else if t.Y+t.H > curY+viewH-16 {
 		target := max(float32(0), t.Y+t.H-viewH+28)
-		g.scroll.ScrollTo(0, target, ui.Snappy)
+		g.scroll.ScrollTo(0, target, scrollGlide)
 	}
 }
 
@@ -572,6 +598,12 @@ func (g *GalleryState) updateMarqueeSelection() {
 	mr := g.marqueeRect()
 	clear(g.app.selectedSet)
 	first := -1
+	for k := range g.marqueeBase {
+		g.app.selectedSet[k] = true
+		if first < 0 || k < first {
+			first = k
+		}
+	}
 	query := ui.Rect{X: 0, Y: mr.Y - 120, W: g.layoutWidth, H: mr.H + 240}
 	if g.layoutMode == ViewMasonry {
 		for _, i := range g.collectMasonryVisible(query) {
@@ -589,7 +621,7 @@ func (g *GalleryState) updateMarqueeSelection() {
 			t, _ := g.tileRectAt(i)
 			if rectsOverlap(mr, ui.Rect{X: t.X, Y: t.Y, W: t.W, H: t.H}) {
 				g.app.selectedSet[i] = true
-				if first < 0 {
+				if first < 0 || i < first {
 					first = i
 				}
 			}
@@ -651,6 +683,7 @@ var upperKinds = map[string]string{
 	"svg":  "SVG",
 	"pdf":  "PDF",
 	"heic": "HEIC",
+	"jxl":  "JXL",
 }
 
 func upperKindLabel(kind string) string {
@@ -697,7 +730,6 @@ func (g *GalleryState) Draw(p *ui.Painter, r ui.Rect) {
 	}
 	g.lastVisY = localVis.Y
 
-	reduceMotion := p.ReduceMotion()
 	theme := p.Theme()
 	dark := theme.Dark
 	scale := p.Scale()
@@ -712,7 +744,6 @@ func (g *GalleryState) Draw(p *ui.Painter, r ui.Rect) {
 		tok = LightTokens
 	}
 	assets := g.app.catalog.Assets
-	stillAnimating := false
 
 	const radius float32 = 4
 	nameStyle := s.Of(s.FontSize(12), s.TextColor(tok.Text))
@@ -733,6 +764,14 @@ func (g *GalleryState) Draw(p *ui.Painter, r ui.Rect) {
 	const cardRadius float32 = 6
 	canHover := g.app.activeModal.Peek() == ModalNone && !g.app.lightbox.IsOpen()
 	isSample := g.app.isSample()
+
+	// hold records a drawn tile image for the place-switch hold (see holding).
+	g.heldNext = g.heldNext[:0]
+	hold := func(bmp *ui.Bitmap, rect ui.Rect, fill s.Color, cover bool, radius float32) {
+		rect.X -= vis.X
+		rect.Y -= vis.Y
+		g.heldNext = append(g.heldNext, heldTile{bmp: bmp, rect: rect, fill: fill, cover: cover, radius: radius})
+	}
 
 	drawTile := func(i int, t TileRect) {
 		catIdx := t.CatalogIdx
@@ -758,14 +797,12 @@ func (g *GalleryState) Draw(p *ui.Painter, r ui.Rect) {
 			p.Fill(thumbRect, swatchColor(asset.Swatch, dark), radius)
 			if _, bad := g.app.failures[asset.ID]; bad || (!asset.ThumbnailReady && isSample) {
 				placeholder(p, thumbRect, asset.Swatch, false, bad)
-			} else if bmp, loadedAt, ok := g.app.texCache.Get(asset.ID, asset.SourcePath, asset.ThumbnailPath, 160, len(asset.Palette) == 0); ok {
-				if drawBitmapFade(p, false, bmp, thumbRect, radius, loadedAt, reduceMotion) {
-					stillAnimating = true
-				}
-			} else if asset.ThumbHash != "" && g.app.thumbHashes != nil {
-				if ph := g.app.thumbHashes.Get(asset.ThumbHash); ph != nil {
-					drawBitmapFade(p, false, ph, thumbRect, radius, time.Time{}, true)
-				}
+			} else if bmp, _, ok := g.app.texCache.Get(asset.ID, asset.SourcePath, asset.ThumbnailPath, 160, len(asset.Palette) == 0); ok {
+				drawBitmapAt(p, false, bmp, thumbRect, radius, 1)
+				hold(bmp, thumbRect, swatchColor(asset.Swatch, dark), false, radius)
+			} else if ph := g.placeholder(asset); ph != nil {
+				drawBitmapAt(p, false, ph, thumbRect, radius, 1)
+				hold(ph, thumbRect, swatchColor(asset.Swatch, dark), false, radius)
 			}
 
 			if asset.Favorite {
@@ -803,23 +840,21 @@ func (g *GalleryState) Draw(p *ui.Painter, r ui.Rect) {
 
 		p.Fill(imgRect, swatchColor(asset.Swatch, dark), cardRadius)
 
-		maxPx := int(max(drawW, imgRect.H) * scale)
-		if maxPx < 192 {
-			maxPx = 192
-		}
-		if maxPx > 384 {
-			maxPx = 384
-		}
+		maxPx := texturePx(imgRect.W, imgRect.H, asset.Width, asset.Height, scale, mode == ViewMasonry)
 		if _, failed := g.app.failures[asset.ID]; failed || (!asset.ThumbnailReady && isSample) {
 			placeholder(p, imgRect, asset.Swatch, false, failed)
-		} else if bmp, loadedAt, ok := g.app.texCache.Get(asset.ID, asset.SourcePath, asset.ThumbnailPath, maxPx, len(asset.Palette) == 0); ok {
-			if drawBitmapFade(p, mode == ViewMasonry, bmp, imgRect, cardRadius, loadedAt, reduceMotion) {
-				stillAnimating = true
-			}
-		} else if asset.ThumbHash != "" && g.app.thumbHashes != nil {
-			if ph := g.app.thumbHashes.Get(asset.ThumbHash); ph != nil {
-				drawBitmapFade(p, mode == ViewMasonry, ph, imgRect, cardRadius, time.Time{}, true)
-			}
+		} else if bmp, _, ok := g.app.texCache.Get(asset.ID, asset.SourcePath, asset.ThumbnailPath, maxPx, len(asset.Palette) == 0); ok {
+			// Shown directly, as Photos / Eagle do: images are prepared ahead
+			// (hover prefetch, first-frame wait, scroll prefetch) so there is
+			// nothing to fade in. Only a tile whose image is not ready yet (a
+			// very fast fling) shows its blurred placeholder meanwhile.
+			drawBitmapAt(p, mode == ViewMasonry, bmp, imgRect, cardRadius, 1)
+			hold(bmp, imgRect, swatchColor(asset.Swatch, dark), mode == ViewMasonry, cardRadius)
+		} else if ph := g.placeholder(asset); ph != nil {
+			drawBitmapAt(p, mode == ViewMasonry, ph, imgRect, cardRadius, 1)
+			hold(ph, imgRect, swatchColor(asset.Swatch, dark), mode == ViewMasonry, cardRadius)
+		} else {
+			hold(nil, imgRect, swatchColor(asset.Swatch, dark), false, cardRadius)
 		}
 
 		// Format badge only shown in Caption mode (or on hover in Pure mode) — keeps gallery pristine!
@@ -889,6 +924,69 @@ func (g *GalleryState) Draw(p *ui.Painter, r ui.Rect) {
 		}
 	}
 
+	// A new place opened: hold the previous place's tiles on screen until the
+	// new first screen is complete (see GalleryState.holding).
+	if g.gateNext {
+		g.gateNext = false
+		if !isSample && len(g.held) > 0 {
+			g.holding = true
+			g.holdUntil = time.Now().Add(maxHold)
+		}
+	}
+	if g.holding {
+		missing := 0
+		request := func(t TileRect) {
+			catIdx := t.CatalogIdx
+			if catIdx < 0 || catIdx >= len(assets) {
+				return
+			}
+			a := &assets[catIdx]
+			if _, failed := g.app.failures[a.ID]; failed {
+				return
+			}
+			px := 160
+			if mode != ViewList {
+				px = texturePx(t.W, max(32, t.H-textH), a.Width, a.Height, scale, mode == ViewMasonry)
+			}
+			if _, _, ok := g.app.texCache.Get(a.ID, a.SourcePath, a.ThumbnailPath, px, len(a.Palette) == 0); !ok {
+				missing++
+			}
+		}
+		var s0, s1 int
+		if mode == ViewMasonry {
+			s0, s1 = len(g.app.visibleIdx), 0
+			for _, idx := range g.collectMasonryVisible(localVis) {
+				request(g.tiles[idx])
+				s0, s1 = min(s0, idx), max(s1, idx+1)
+			}
+		} else {
+			s0, s1 = g.visibleRange(localVis)
+			for i := s0; i < s1; i++ {
+				t, _ := g.tileRectAt(i)
+				request(t)
+			}
+		}
+		if j := g.app.activeJob; j != nil && s0 < s1 && s1 <= len(g.app.visibleIDs) {
+			j.prioritize(g.app.visibleIDs[s0:s1]) // generate the new place's thumbnails first
+		}
+		// The scroll reset to the top lands a frame after the switch: only a
+		// complete screen at the top ends the hold.
+		atTop := localVis.Y < 1
+		if (missing == 0 && atTop) || !time.Now().Before(g.holdUntil) {
+			g.holding = false
+		} else {
+			for _, h := range g.held {
+				rr := ui.Rect{X: vis.X + h.rect.X, Y: vis.Y + h.rect.Y, W: h.rect.W, H: h.rect.H}
+				p.Fill(rr, h.fill, h.radius)
+				if h.bmp != nil {
+					drawBitmapAt(p, h.cover, h.bmp, rr, h.radius, 1)
+				}
+			}
+			p.AnimationFrame() // check again next frame (decodes also bump texRev)
+			return
+		}
+	}
+
 	var start, end int
 	if mode == ViewMasonry {
 		visList := g.collectMasonryVisible(localVis)
@@ -919,37 +1017,53 @@ func (g *GalleryState) Draw(p *ui.Painter, r ui.Rect) {
 		j.prioritize(g.app.visibleIDs[start:end])
 	}
 
-	// Scroll-direction predictive GPU prefetch (low-priority queue, never stalls visible tiles!).
+	// Scroll prefetch, so scrolled-in tiles already have their images: about 1.5
+	// screens ahead in the scroll direction and a third behind — what fits the
+	// texture budget next to the visible screen and a hovered place (a screen is
+	// ~25-40 MB of textures) without evicting either. Nearest first. Only a
+	// fling faster than the decoders can follow shows placeholders.
 	if !isSample && end > start {
-		prefetchCount := min(24, max(6, g.cols*2))
-		prefetchMaxPx := 256
-		if mode == ViewList {
-			prefetchMaxPx = 160
+		visCount := end - start
+		ahead := min(72, max(12, visCount*3/2))
+		behind := min(24, max(4, visCount/3))
+		var near []int // tile indices, nearest first
+		if g.scrollDir < 0 {
+			for i := start - 1; i >= max(0, start-ahead); i-- {
+				near = append(near, i)
+			}
+			for i := end; i < min(g.layoutCount, end+behind); i++ {
+				near = append(near, i)
+			}
 		} else {
-			px := int(g.colW * scale)
-			if px >= 192 && px <= 384 {
-				prefetchMaxPx = px
+			for i := end; i < min(g.layoutCount, end+ahead); i++ {
+				near = append(near, i)
+			}
+			for i := start - 1; i >= max(0, start-behind); i-- {
+				near = append(near, i)
 			}
 		}
-		var pStart, pEnd int
-		if g.scrollDir < 0 {
-			pStart = max(0, start-prefetchCount)
-			pEnd = start
-		} else {
-			pStart = end
-			pEnd = min(g.layoutCount, end+prefetchCount)
-		}
-		for i := pStart; i < pEnd; i++ {
+		// The prefetch queue is LIFO: push the farthest first.
+		for k := len(near) - 1; k >= 0; k-- {
+			i := near[k]
 			catIdx := indices[i]
 			if catIdx < 0 || catIdx >= len(assets) {
 				continue
 			}
 			a := &assets[catIdx]
+			prefetchMaxPx := 160
+			switch mode {
+			case ViewMasonry:
+				prefetchMaxPx = texturePx(g.colW, g.colW/a.AspectRatio(), a.Width, a.Height, scale, true)
+			case ViewAdaptive:
+				prefetchMaxPx = texturePx(g.colW, g.colW*0.75, a.Width, a.Height, scale, false)
+			}
 			if _, failed := g.app.failures[a.ID]; !failed {
 				g.app.texCache.Prefetch(a.ID, a.SourcePath, a.ThumbnailPath, prefetchMaxPx, len(a.Palette) == 0)
 			}
 		}
 	}
+
+	g.held, g.heldNext = g.heldNext, g.held
 
 	if g.marqueeActive {
 		mr := g.marqueeRect()
@@ -958,29 +1072,34 @@ func (g *GalleryState) Draw(p *ui.Painter, r ui.Rect) {
 		p.Border(drawMR, tok.Accent, 1.2, 3)
 	}
 
-	if stillAnimating {
-		p.AnimationFrameRate(120)
-	}
 }
 
-func drawBitmapFade(p *ui.Painter, cover bool, bmp *ui.Bitmap, imgRect ui.Rect, radius float32, loadedAt time.Time, reduceMotion bool) bool {
-	bw, bh := bmp.Size()
-	if bw <= 0 || bh <= 0 {
-		return false
+// maxHold caps how long a newly opened place keeps the previous one on screen
+// while its first screen decodes (normally 1-3 frames: thumbnails are JPEG and
+// prefetched on hover). It stays under ~100-150 ms, where a response still
+// feels immediate; past it the new place shows and late tiles fill in.
+const maxHold = 140 * time.Millisecond
+
+// placeholder returns the asset's blurred ThumbHash, shown only while its
+// image has not been decoded yet.
+func (g *GalleryState) placeholder(asset *library.AssetRecord) *ui.Bitmap {
+	if asset.ThumbHash == "" || g.app.thumbHashes == nil {
+		return nil
 	}
-	alpha := float32(1.0)
-	animating := false
-	if !reduceMotion && !loadedAt.IsZero() {
-		age := float32(time.Since(loadedAt).Seconds())
-		if age < 0 {
-			age = 0
-		}
-		if age < 0.065 {
-			u := age / 0.065
-			ease := 1 - (1-u)*(1-u)
-			alpha = 0.35 + 0.65*ease
-			animating = true
-		}
+	return g.app.thumbHashes.Get(asset.ThumbHash)
+}
+
+// drawBitmapFade draws bmp into imgRect, cover-cropped or contained. Images
+// are shown directly (loadedAt and reduceMotion are kept for callers).
+func drawBitmapFade(p *ui.Painter, cover bool, bmp *ui.Bitmap, imgRect ui.Rect, radius float32, _ time.Time, _ bool) bool {
+	drawBitmapAt(p, cover, bmp, imgRect, radius, 1)
+	return false
+}
+
+func drawBitmapAt(p *ui.Painter, cover bool, bmp *ui.Bitmap, imgRect ui.Rect, radius, alpha float32) {
+	bw, bh := bmp.Size()
+	if bw <= 0 || bh <= 0 || alpha <= 0.001 {
+		return
 	}
 	srcRect := ui.Rect{X: 0, Y: 0, W: float32(bw), H: float32(bh)}
 	dstRect := coverFitRect(float32(bw), float32(bh), imgRect)
@@ -990,15 +1109,35 @@ func drawBitmapFade(p *ui.Painter, cover bool, bmp *ui.Bitmap, imgRect ui.Rect, 
 		dstRect = ui.Rect{X: imgRect.X + (imgRect.W-w)/2, Y: imgRect.Y + (imgRect.H-h)/2, W: w, H: h}
 	}
 	p.Clip(imgRect, radius, func() {
-		if alpha < 0.99 {
-			p.ImageRegion(bmp, srcRect, dstRect, ui.ImageOptions{
-				Tint: s.RGBA(255, 255, 255, alpha),
-			})
+		if alpha < 0.999 {
+			p.ImageRegion(bmp, srcRect, dstRect, ui.ImageOptions{Tint: s.RGBA(255, 255, 255, alpha)})
 		} else {
 			p.ImageRegion(bmp, srcRect, dstRect)
 		}
 	})
-	return animating
+}
+
+// texturePx returns the long edge (in pixels) a texture must be decoded at to
+// fill a dispW x dispH point box at the display scale without upscaling: the
+// box is covered (masonry, which crops) or contained (adaptive, inspector).
+// For a long screenshot in a masonry column this is driven by the column WIDTH,
+// so the decode is tall enough to keep text legible. Rounded up to 64 px so
+// small layout changes share one texture.
+func texturePx(dispW, dispH float32, srcW, srcH uint32, scale float32, cover bool) int {
+	if scale <= 0 {
+		scale = 1
+	}
+	need := max(dispW, dispH) * scale
+	if srcW > 0 && srcH > 0 {
+		kw, kh := dispW/float32(srcW), dispH/float32(srcH)
+		k := min(kw, kh)
+		if cover {
+			k = max(kw, kh)
+		}
+		need = k * float32(max(srcW, srcH)) * scale
+	}
+	px := (int(need) + 63) / 64 * 64
+	return min(max(px, 128), 6144)
 }
 
 func coverFitRect(srcW, srcH float32, dst ui.Rect) ui.Rect {
@@ -1012,6 +1151,11 @@ func coverFitRect(srcW, srcH float32, dst ui.Rect) ui.Rect {
 		return ui.Rect{X: dst.X - (w-dst.W)/2, Y: dst.Y, W: w, H: dst.H}
 	}
 	h := dst.W / srcAR
+	if srcAR < 0.5 {
+		// Long screenshots / articles: show their beginning (title, first lines)
+		// instead of an arbitrary middle slice.
+		return ui.Rect{X: dst.X, Y: dst.Y, W: dst.W, H: h}
+	}
 	return ui.Rect{X: dst.X, Y: dst.Y - (h-dst.H)/2, W: dst.W, H: h}
 }
 
@@ -1042,6 +1186,23 @@ func (g *GalleryState) Render() {
 		_ = g.app.libraryRev.Get()
 		return g.app.catalog != nil && len(g.app.visibleIdx) > 0
 	}, func() {
+		// Switching folder / tag / section: the new place starts at its top and
+		// its first frame waits briefly for its images (see gateNext), so it
+		// appears directly and complete — no fade, no tiles popping in.
+		g.gateNext = true // a library just opened (or the grid came back): first frame complete
+		type navKey struct {
+			sec         NavSection
+			folder, tag string
+		}
+		ui.Watch(func() navKey {
+			return navKey{g.app.navSection.Get(), g.app.activeFolder.Get(), g.app.activeTag.Get()}
+		}, func(v, prev navKey) {
+			if v == prev {
+				return
+			}
+			g.scroll.ScrollTo(0, 0)
+			g.gateNext = true
+		})
 		ui.ScrollView().
 			TrackScroll(g.scroll).
 			Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).
@@ -1080,11 +1241,26 @@ func (g *GalleryState) Render() {
 						return s.Px(g.totalHeight)
 					})).
 					Draw(g.Draw).
+					DragFrom(func() any {
+						if g.marqueeActive {
+							return nil
+						}
+						ids := g.app.SelectedAssetIDs()
+						if len(ids) == 0 {
+							return nil
+						}
+						g.pendingSingleVis = -1
+						return assetDragPayload{IDs: ids}
+					}).
 					DragDataFrom(func() transfer.Data {
+						if g.marqueeActive {
+							return transfer.Data{}
+						}
 						paths := g.app.SelectedFilePaths()
 						if len(paths) == 0 {
 							return transfer.Data{}
 						}
+						g.pendingSingleVis = -1
 						data, err := transfer.FileData(paths...)
 						if err != nil {
 							return transfer.Data{}
@@ -1097,6 +1273,8 @@ func (g *GalleryState) Render() {
 							m.Item("打开图片文件夹…").OnClick(g.app.PickAndOpenLibrary)
 							m.Item("刷新资源库").OnClick(func() { g.app.RescanCurrentLibrary() })
 							m.Item("粘贴剪贴板图片").OnClick(g.app.PasteFromClipboard)
+							m.Item("播放幻灯片").Shortcut(0, ui.KeyP).OnClick(g.app.lightbox.StartSlideshow)
+							m.Item("查找相似与重复图片").OnClick(g.app.OpenDuplicates)
 							return
 						}
 						if count == 1 {
@@ -1110,6 +1288,9 @@ func (g *GalleryState) Render() {
 							m.Item("在 Finder 中显示").OnClick(g.app.RevealPrimaryInFinder)
 							m.Item("复制图片").Shortcut(ui.Cmd, ui.KeyC).OnClick(g.app.CopyPrimaryToClipboard)
 							m.Item("分享…").OnClick(g.app.ShareSelected)
+							if g.app.selectionHasJXL() {
+								m.Item("以 JPEG 格式分享…").OnClick(g.app.ShareSelectedAsJPEG)
+							}
 							m.Separator()
 							m.Item("识别文字").OnClick(func() {
 								if _, idx := g.app.PrimaryAsset(); idx >= 0 {
@@ -1124,8 +1305,19 @@ func (g *GalleryState) Render() {
 							})
 						} else {
 							m.Item(fmt.Sprintf("分享所选 (%d)…", count)).OnClick(g.app.ShareSelected)
+							if g.app.selectionHasJXL() {
+								m.Item("以 JPEG 格式分享…").OnClick(g.app.ShareSelectedAsJPEG)
+							}
 						}
 						m.Item(fmt.Sprintf("收藏 / 取消收藏 (%d)", count)).OnClick(g.app.ToggleFavoriteSelected)
+						m.Submenu("评分", func(sm *ui.Menu) {
+							for n := 5; n >= 1; n-- {
+								stars := n
+								sm.Item(starsText(stars)).Shortcut(0, []ui.Key{ui.Key0, ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5}[stars]).OnClick(func() { g.app.SetRatingSelected(stars) })
+							}
+							sm.Separator()
+							sm.Item("清除评分").Shortcut(0, ui.Key0).OnClick(func() { g.app.SetRatingSelected(0) })
+						})
 						m.Item("移动到文件夹…").OnClick(func() {
 							g.app.modalFolder.Set("/")
 							g.app.openMove()
@@ -1135,9 +1327,12 @@ func (g *GalleryState) Render() {
 							sm.Item("向右旋转 90°").OnClick(func() { g.app.RotateSelected(1) })
 							sm.Item("旋转 180°").OnClick(func() { g.app.RotateSelected(2) })
 						})
-						m.Item("批量调整与压缩…").OnClick(func() {
+						m.Item(fmt.Sprintf("压缩图片 (%d)…", count)).OnClick(g.app.OpenCompressSelection)
+						m.Item("调整尺寸与格式…").OnClick(func() {
 							g.app.activeModal.Set(ModalBatch)
 						})
+						m.Item(fmt.Sprintf("导出副本 (%d)…", count)).OnClick(g.app.OpenExport)
+						m.Item("从这里播放幻灯片").Shortcut(0, ui.KeyP).OnClick(g.app.lightbox.StartSlideshow)
 						m.Separator()
 						m.Item(fmt.Sprintf("移到回收站 (%d)", count)).Danger().OnClick(g.app.TrashSelected)
 					}).
@@ -1189,8 +1384,15 @@ func (g *GalleryState) Render() {
 								return
 							}
 							if !ok {
+								g.pendingSingleVis = -1
 								if ev.Mods&(ui.Cmd|ui.Shift) == 0 {
 									g.app.ClearSelection()
+									g.marqueeBase = nil
+								} else {
+									g.marqueeBase = make(map[int]bool, len(g.app.selectedSet))
+									for k := range g.app.selectedSet {
+										g.marqueeBase[k] = true
+									}
 								}
 								g.marqueeActive = true
 								g.marqueeStart = ui.Point{X: ev.X, Y: ev.Y}
@@ -1198,13 +1400,21 @@ func (g *GalleryState) Render() {
 								return
 							}
 							if ev.Mods&ui.Shift != 0 {
+								g.pendingSingleVis = -1
 								g.app.SelectRange(idx)
 								return
 							}
 							if ev.Mods&ui.Cmd != 0 {
+								g.pendingSingleVis = -1
 								g.app.ToggleSelect(idx)
 								return
 							}
+							// Preserve multi-selection on press so dragging any selected tile drags ALL selected assets!
+							if ev.Clicks < 2 && len(g.app.selectedSet) > 1 && g.app.selectedSet[idx] {
+								g.pendingSingleVis = idx
+								return
+							}
+							g.pendingSingleVis = -1
 							g.app.SelectSingle(idx)
 							if ev.Clicks >= 2 {
 								if rect, ok := g.TileWindowRect(idx); ok {
@@ -1214,7 +1424,19 @@ func (g *GalleryState) Render() {
 						case ui.PointerRelease:
 							if g.marqueeActive {
 								g.marqueeActive = false
+								g.marqueeBase = nil
 								g.app.selectionRev.Update(func(v uint64) uint64 { return v + 1 })
+								g.canvasEl.Repaint()
+							} else if g.pendingSingleVis >= 0 {
+								idx := g.pendingSingleVis
+								g.pendingSingleVis = -1
+								g.app.SelectSingle(idx)
+							}
+						case ui.PointerCancel:
+							g.pendingSingleVis = -1
+							if g.marqueeActive {
+								g.marqueeActive = false
+								g.marqueeBase = nil
 								g.canvasEl.Repaint()
 							}
 						}

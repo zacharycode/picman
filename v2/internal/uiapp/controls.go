@@ -45,6 +45,9 @@ func (a *AppState) resizer(label string, value *ui.Signal[float64], vertical, re
 	}).OnPointer(func(ev ui.PointerEvent) {
 		z := float64(ev.Window.X)
 		minV, maxV := 176., 340.
+		if value == a.inspectorWidth {
+			minV, maxV = MinInspectorW, MaxInspectorW
+		}
 		if vertical {
 			z = float64(ev.Window.Y)
 			minV, maxV = 48., min(700, float64(a.ctx.Size().Peek().Height)-180)
@@ -100,12 +103,12 @@ func (a *AppState) stepFolder(d int) {
 }
 func (a *AppState) action(label, icon string, fn func()) ui.Element {
 	tok := a.tokens()
-	return ui.Row().Label(label).Style(s.Height(30), s.MinWidth(0), s.Padding(0, 6), s.Radius(5), s.BorderWidth(1), s.BorderColor(tok.BorderHi), s.Background(tok.Hover), s.Justify(s.Center), s.Align(s.Center), s.Gap(5), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.HoverStrong)), hoverFade).OnClick(fn).Children(func() {
+	return ui.Row().Label(label).Style(s.Height(30), s.MinWidth(0), s.NoShrink(true), s.Padding(0, 6), s.Radius(5), s.BorderWidth(1), s.BorderColor(tok.BorderHi), s.Background(tok.Hover), s.Justify(s.Center), s.Align(s.Center), s.Gap(5), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.HoverStrong)), hoverFade).OnClick(fn).Children(func() {
 		if icon != "" {
 			RenderSymbol(icon, 13, tok.Text, "")
 		}
 		if label != "" {
-			ui.Text(label).Style(s.FontSize(11.5), s.NoWrap(true), s.Ellipsis("…"))
+			ui.Text(label).Style(s.FontSize(11.5), s.SingleLine(true))
 		}
 	})
 }

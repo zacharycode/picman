@@ -65,7 +65,7 @@ func (a *AppState) renderTrashView() {
 										_ = a.texRev.Get()
 										_ = a.trashRev.Get()
 										if bmp, stamp, ok := a.texCache.Get("trash:"+it.ID, it.TrashFilePath, "", 360, false); ok {
-											drawBitmapFade(p, true, bmp, r, 8, stamp, true)
+											drawBitmapFade(p, true, bmp, r, 8, stamp, true) // shown directly
 										}
 										if a.trashSelected[it.ID] {
 											p.Border(r, tok.Accent, 2, 8)
@@ -86,7 +86,7 @@ func (a *AppState) renderTrashView() {
 									})
 								})
 								ui.Column().Style(s.Width(s.Fill), s.Padding(2, 2), s.Gap(1)).OnClick(toggle).Children(func() {
-									ui.Text(it.Name).Tooltip(it.OriginalRelativePath).Style(s.MaxWidth(w), s.NoWrap(true), s.Ellipsis("…"), s.FontSize(12))
+									ui.Text(it.Name).Tooltip(it.OriginalRelativePath).Style(s.MaxWidth(w), s.SingleLine(true), s.FontSize(12))
 									ui.Text(strings.ReplaceAll(it.DeletedAt, "T", " ")).Style(s.FontSize(10.5), s.TextColor(tok.Muted))
 								})
 							})

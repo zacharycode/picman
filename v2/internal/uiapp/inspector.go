@@ -22,7 +22,7 @@ func (a *AppState) panelColor() s.Color {
 func (a *AppState) renderInspector() {
 	ui.Show(a.inspectorOpen, func() {
 		a.resizer("调整右侧栏宽度", a.inspectorWidth, false, true)
-		ui.ScrollView().Style(s.Width(func() s.Length { return s.Px(float32(a.inspectorWidth.Get())) }), s.Height(s.Fill), s.NoShrink(true), s.Background(a.panelColor)).Children(func() {
+		ui.ScrollView().Style(s.Width(func() s.Length { return s.Px(float32(a.inspectorWidth.Get())) }), s.MinWidth(MinInspectorW), s.Height(s.Fill), s.NoShrink(true), s.Background(a.panelColor)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(14, 14, 16, 14), s.Gap(10)).Children(func() {
 				// Mode 1: Multi-select summary (built once, reactive count!)
 				ui.Show(func() bool {
@@ -105,8 +105,8 @@ func (a *AppState) renderSingleSelectInspector(showPreview bool) {
 					placeholder(p, box, r.Swatch, true, bad)
 					return
 				}
-				if bmp, stamp, ok := a.texCache.Get(r.ID, r.SourcePath, r.ThumbnailPath, 440, len(r.Palette) == 0); ok {
-					drawBitmapFade(p, false, bmp, box, 8, stamp, true)
+				if bmp, stamp, ok := a.texCache.Get(r.ID, r.SourcePath, r.ThumbnailPath, texturePx(box.W, box.H, r.Width, r.Height, p.Scale(), false), len(r.Palette) == 0); ok {
+					drawBitmapFade(p, false, bmp, box, 8, stamp, true) // shown directly
 				}
 			}).
 			OnClick(func() {
@@ -157,8 +157,8 @@ func (a *AppState) renderSingleSelectInspector(showPreview bool) {
 					hex := fmt.Sprintf("#%02X%02X%02X", swatch.R, swatch.G, swatch.B)
 					col := s.RGB(swatch.R, swatch.G, swatch.B)
 					ui.Box().
-						Label("主色 " + hex).
-						Tooltip("点击复制 " + hex + " · 右键按此色筛选").
+						Label("主色 "+hex).
+						Tooltip("点击复制 "+hex+" · 右键按此色筛选").
 						Style(
 							s.Grow(1),
 							s.Height(18),
@@ -188,7 +188,7 @@ func (a *AppState) renderSingleSelectInspector(showPreview bool) {
 					return r.Name
 				}
 				return ""
-			}).Style(s.FontSize(12.5), s.FontWeight(s.Weight(600)), s.Grow(1), s.MinWidth(0), s.NoWrap(true), s.Ellipsis("…"))
+			}).TooltipTruncated().Style(s.FontSize(12.5), s.FontWeight(s.Weight(600)), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
 
 			favBtn := ui.Box().Label("切换收藏").
 				Style(s.Width(24), s.Height(24), s.NoShrink(true), s.Radius(4), s.Align(s.Center), s.Justify(s.Center), s.Background(tok.Hover), s.Cursor(s.CursorPointer)).
@@ -216,7 +216,16 @@ func (a *AppState) renderSingleSelectInspector(showPreview bool) {
 				return r.RelativePath
 			}
 			return ""
-		}).Style(s.Width(s.Fill), s.FontSize(11), s.TextColor(tok.Text2), s.NoWrap(true), s.Ellipsis("…"))
+		}).TooltipTruncated().Style(s.Width(s.Fill), s.FontSize(11), s.TextColor(tok.Text2), s.SingleLine(true))
+
+		a.renderRatingStars(func() int {
+			_ = a.selectionRev.Get()
+			_ = a.libraryRev.Get()
+			if r, _ := a.PrimaryAsset(); r != nil {
+				return int(r.Rating)
+			}
+			return 0
+		}, a.SetRatingSelected, 13, true)
 
 		// Only rebuilds when inspector crosses the 270px narrow/wide threshold (NOT on selection changes!)
 		ui.DynamicOn(func() bool { return a.inspectorWidth.Get() < 270 }, func(narrow bool) {
@@ -377,7 +386,7 @@ func (a *AppState) renderSingleSelectInspector(showPreview bool) {
 						tg := tag
 						ui.Row().Style(s.Height(24), s.Padding(0, 3, 0, 7), s.Gap(5), s.Align(s.Center), s.Background(tok.Hover), s.Radius(4)).Children(func() {
 							RenderSymbol("tag", 11, tok.Text, "")
-							ui.Text(tg).Style(s.FontSize(12), s.MaxWidth(w-100), s.NoWrap(true), s.Ellipsis("…"), s.Cursor(s.CursorPointer)).OnClick(func() { a.activeTag.Set(tg) })
+							ui.Text(tg).Style(s.FontSize(12), s.MaxWidth(w-100), s.SingleLine(true), s.Cursor(s.CursorPointer)).OnClick(func() { a.activeTag.Set(tg) })
 							a.IconBtn("X", "", "移除 "+tg, nil, func() { a.RemoveTagFromPrimary(tg) }).Style(s.Width(18), s.Height(18))
 						})
 					}
@@ -432,7 +441,7 @@ func (a *AppState) renderSingleSelectInspector(showPreview bool) {
 					}
 					count++
 					tg := tag
-					ui.Text(tg).Style(s.Height(22), s.Padding(2, 9), s.MaxWidth(w-43), s.NoWrap(true), s.Ellipsis("…"), s.Radius(4), s.BorderWidth(1), s.BorderColor(tok.BorderHi), s.FontSize(12.5), s.TextColor(tok.Text2), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.Hover))).OnClick(func() { a.AddTagToSelected(tg) })
+					ui.Text(tg).Style(s.Height(22), s.Padding(2, 9), s.MaxWidth(w-43), s.SingleLine(true), s.Radius(4), s.BorderWidth(1), s.BorderColor(tok.BorderHi), s.FontSize(12.5), s.TextColor(tok.Text2), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.Hover))).OnClick(func() { a.AddTagToSelected(tg) })
 				}
 			})
 		})
@@ -450,27 +459,161 @@ func (a *AppState) renderSingleSelectInspector(showPreview bool) {
 
 func (a *AppState) renderMultiSelectInspector() {
 	tok := a.tokens()
-	ui.Column().Style(
-		s.Width(s.Fill),
-		s.Padding(func() s.Edges {
-			top := max(32, (a.ctx.Size().Get().Height-TopBarHeight-210)/2-14)
-			return s.Edges{Top: top, Right: 7, Bottom: 20, Left: 12}
-		}),
-		s.Align(s.Center),
-	).Children(func() {
-		ui.Text(func() string {
-			_ = a.selectionRev.Get()
-			return fmt.Sprint(len(a.selectedSet))
-		}).Style(s.Height(48), s.FontSize(48), s.FontWeight(s.Bold), s.TextColor(tok.Text))
-		ui.Box().Style(s.Height(8))
-		ui.Text("个素材已选择").Style(s.Height(17), s.FontSize(14), s.TextColor(tok.Text2))
-		ui.Box().Style(s.Height(12))
-		a.action("分享所选", "Share2", a.ShareSelected).Style(s.Width(96), s.Gap(6))
-		ui.Box().Style(s.Height(20))
-		ui.Column().Style(s.Width(s.Fill), s.Gap(5), s.Padding(12, 10), s.Background(tok.Hover), s.BorderWidth(1), s.BorderColor(tok.Border), s.Radius(7)).Children(func() {
-			for _, key := range []string{"⌘A - 全选", "Shift+点击 - 连续选择", "⌘+点击 - 切换选择"} {
-				ui.Text(key).Style(s.FontSize(11.5), s.TextColor(tok.Text2))
-			}
+	ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+		// Compact Sooty multi-select header + total size
+		ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(4), s.Radius(8), s.Background(tok.Surface2), s.BorderWidth(1), s.BorderColor(tok.Border)).Children(func() {
+			ui.Text(func() string {
+				_ = a.selectionRev.Get()
+				return fmt.Sprintf("已选择 %d 个素材", len(a.selectedSet))
+			}).Style(s.FontSize(13.5), s.FontWeight(s.Weight(600)), s.TextColor(tok.TextStrong))
+			ui.Text(func() string {
+				_ = a.selectionRev.Get()
+				_ = a.libraryRev.Get()
+				if a.catalog == nil {
+					return ""
+				}
+				var totalKB uint64
+				for _, idx := range a.SelectedCatalogIndices() {
+					totalKB += a.catalog.Assets[idx].SizeKB
+				}
+				return "合计体积 " + FormatKB(totalKB)
+			}).Style(s.FontSize(11.5), s.TextColor(tok.Muted))
+		})
+
+		// Quick batch action 2-column grid
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+				a.action("收藏/取消", "heart", a.ToggleFavoriteSelected).Style(s.Width(0), s.Grow(1))
+				a.action("分享所选", "Share2", a.ShareSelected).Style(s.Width(0), s.Grow(1))
+			})
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+				a.action("左转", "RotateCcw", func() { a.RotateSelected(3) }).Style(s.Width(0), s.Grow(1))
+				a.action("右转", "RotateCw", func() { a.RotateSelected(1) }).Style(s.Width(0), s.Grow(1))
+			})
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+				a.action("压缩", "Archive", a.OpenCompressSelection).Style(s.Width(0), s.Grow(1))
+				a.action("导出副本", "Upload", a.OpenExport).Style(s.Width(0), s.Grow(1))
+			})
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+				a.action("播放幻灯片", "Play", a.lightbox.StartSlideshow).Style(s.Width(0), s.Grow(1))
+				a.action("移入回收站", "trash", a.TrashSelected).Style(s.Width(0), s.Grow(1))
+			})
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+				ui.Text("评分").Style(s.FontSize(11.5), s.TextColor(tok.Text2), s.Grow(1))
+				a.renderRatingStars(func() int {
+					_ = a.selectionRev.Get()
+					_ = a.libraryRev.Get()
+					if a.catalog == nil {
+						return 0
+					}
+					common := -1
+					for _, i := range a.SelectedCatalogIndices() {
+						r := int(a.catalog.Assets[i].Rating)
+						if common >= 0 && r != common {
+							return 0
+						}
+						common = r
+					}
+					return max(common, 0)
+				}, a.SetRatingSelected, 13, true)
+			})
+		})
+
+		// Sooty-style Batch Tag Editor (common tags + partial tags click-to-apply-all + batch add)
+		ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Padding(12, 0, 0, 0), s.BorderWidth(1, 0, 0, 0), s.BorderColor(tok.Border)).Children(func() {
+			ui.Text("批量标签").Style(s.FontSize(11.5), s.FontWeight(s.Weight(600)), s.TextColor(tok.TextStrong))
+
+			ui.Dynamic(func() {
+				_ = a.selectionRev.Get()
+				_ = a.libraryRev.Get()
+				if a.catalog == nil {
+					return
+				}
+				idxs := a.SelectedCatalogIndices()
+				total := len(idxs)
+				if total == 0 {
+					return
+				}
+				counts := make(map[string]int, 16)
+				order := make([]string, 0, 16)
+				for _, idx := range idxs {
+					for _, t := range a.catalog.Assets[idx].Tags {
+						if counts[t] == 0 {
+							order = append(order, t)
+						}
+						counts[t]++
+					}
+				}
+				slices.Sort(order)
+
+				if len(order) > 0 {
+					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(5)).Children(func() {
+						for _, t := range order {
+							tg := t
+							cnt := counts[tg]
+							isAll := cnt == total
+							bg := tok.Surface2
+							bCol := tok.BorderHi
+							label := tg
+							tip := "点击 × 从所有已选素材中移除"
+							if !isAll {
+								bg = tok.Bg
+								label = fmt.Sprintf("%s (%d/%d)", tg, cnt, total)
+								tip = fmt.Sprintf("点击应用到全部 %d 个素材；点 × 全部移除", total)
+							}
+							ui.Row().
+								Tooltip(tip).
+								Style(s.Height(23), s.Padding(0, 6, 0, 7), s.Gap(4), s.Align(s.Center), s.Radius(5), s.Background(bg), s.BorderWidth(1), s.BorderColor(bCol)).
+								Children(func() {
+									lblEl := ui.Text(label).Style(s.FontSize(11.5), s.TextColor(func() s.Color {
+										if isAll {
+											return tok.Text
+										}
+										return tok.Text2
+									}), s.NoWrap(true))
+									if !isAll {
+										lblEl.Style(s.Cursor(s.CursorPointer)).OnClick(func() {
+											a.AddTagToSelected(tg)
+										})
+									}
+									a.IconBtn("X", "", "批量移除标签 "+tg, nil, func() {
+										a.RemoveTagFromSelected(tg)
+									}).Style(s.Width(14), s.Height(14))
+								})
+						}
+					})
+				}
+
+				// Batch add tag input
+				ui.Row().Style(s.Width(s.Fill), s.Gap(5), s.Align(s.Center)).Children(func() {
+					ui.TextInput(a.tagDraft).
+						Placeholder("批量添加标签，回车确认").
+						OnSubmit(func() { a.AddTagToSelected(a.tagDraft.Peek()) }).
+						Label("批量输入标签").
+						Style(s.Width(0), s.Grow(1), s.Height(28), s.FontSize(12))
+					a.IconBtn("Plus", "+", "批量添加标签", nil, func() {
+						a.AddTagToSelected(a.tagDraft.Peek())
+					}).Style(s.Width(28), s.Height(28), s.Radius(6), s.BorderWidth(1), s.BorderColor(tok.BorderHi))
+				})
+
+				// Quick tag suggestions not yet on all selected assets
+				sug := 0
+				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(5)).Children(func() {
+					for _, tag := range a.catalog.Tags {
+						if counts[tag] == total {
+							continue
+						}
+						if sug >= 8 {
+							break
+						}
+						sug++
+						tg := tag
+						ui.Text(tg).
+							Style(s.Height(22), s.Padding(2, 8), s.Radius(4), s.BorderWidth(1), s.BorderColor(tok.BorderHi), s.FontSize(11.5), s.TextColor(tok.Text2), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.Hover)), hoverFade).
+							OnClick(func() { a.AddTagToSelected(tg) })
+					}
+				})
+			})
 		})
 	})
 }
@@ -478,9 +621,9 @@ func (a *AppState) renderMultiSelectInspector() {
 func (a *AppState) metaRowReactive(k string, v func() string) {
 	tok := a.tokens()
 	ui.Row().Style(s.Width(s.Fill), s.Height(16), s.Align(s.Center), s.Gap(3)).Children(func() {
-		ui.Text(k).Style(s.FontSize(12), s.TextColor(tok.Text2))
+		ui.Text(k).Style(s.FontSize(12), s.TextColor(tok.Text2), s.NoShrink(true))
 		ui.Spacer()
-		ui.Text(v).Style(s.NoWrap(true), s.Ellipsis("…"), s.FontSize(11.5), s.TextColor(tok.Text))
+		ui.Text(v).TooltipTruncated().Style(s.SingleLine(true), s.MinWidth(0), s.FontSize(11.5), s.TextColor(tok.Text))
 	})
 }
 

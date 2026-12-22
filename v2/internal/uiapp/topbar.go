@@ -55,6 +55,8 @@ func (a *AppState) renderUnifiedTopBar() {
 							return "回收站"
 						case NavFavorites:
 							return "已收藏"
+						case NavUntagged:
+							return "未打标签"
 						}
 						if a.catalog == nil {
 							return "Picman"
@@ -164,8 +166,9 @@ func (a *AppState) renderUnifiedTopBar() {
 
 			ui.Box().Style(s.Width(1), s.Height(14), s.Background(func() s.Color { return a.tokens().BorderHi }))
 
-			// Group 3: Inspector & Settings
+			// Group 3: Recorder, Inspector & Settings
 			ui.Row().Style(s.Align(s.Center), s.Gap(2)).Children(func() {
+				a.renderRecordButton()
 				a.IconBtn("sidebar.right", "◧", "显示/隐藏右侧信息栏", func() bool {
 					return a.inspectorOpen.Get()
 				}, a.ToggleInspector).Style(s.Width(26), s.Height(26), s.Radius(6))
@@ -228,6 +231,7 @@ func (a *AppState) renderActiveFilterBar() {
 			a.activeKind.Get() != "" ||
 			a.thumbFilter.Get() != ThumbFilterAll ||
 			a.navSection.Get() == NavFavorites ||
+			a.navSection.Get() == NavUntagged ||
 			a.colorIndex.Get() >= 0 ||
 			a.customColorHex.Get() != ""
 	}
@@ -271,6 +275,9 @@ func (a *AppState) renderActiveFilterBar() {
 				ui.Dynamic(func() {
 					if a.navSection.Get() == NavFavorites {
 						chip("仅看收藏", nil, func() { a.navSection.Set(NavLibrary) })
+					}
+					if a.navSection.Get() == NavUntagged {
+						chip("未打标签", nil, func() { a.navSection.Set(NavLibrary) })
 					}
 					if tg := a.activeTag.Get(); tg != "" {
 						chip("标签: "+tg, nil, func() { a.activeTag.Set("") })
@@ -340,7 +347,7 @@ func (a *AppState) renderMultiSelectBar() {
 					label, icon string
 					fn          func()
 				}{
-					{"左转", "RotateCcw", func() { a.RotateSelected(3) }}, {"右转", "RotateCw", func() { a.RotateSelected(1) }}, {"调整/压缩", "slider.horizontal.3", func() { a.activeModal.Set(ModalBatch) }}, {"分享", "Share2", a.ShareSelected}, {"删除", "trash", a.TrashSelected},
+					{"左转", "RotateCcw", func() { a.RotateSelected(3) }}, {"右转", "RotateCw", func() { a.RotateSelected(1) }}, {"压缩", "Archive", a.OpenCompressSelection}, {"调整", "slider.horizontal.3", func() { a.activeModal.Set(ModalBatch) }}, {"分享", "Share2", a.ShareSelected}, {"删除", "trash", a.TrashSelected},
 				} {
 					col := a.tokens().Accent
 					if b.label == "删除" {
@@ -348,9 +355,6 @@ func (a *AppState) renderMultiSelectBar() {
 					}
 
 					width := float32(61)
-					if b.label == "调整/压缩" {
-						width = 87
-					}
 					ui.Row().Label(b.label).Style(s.Width(width), s.MinWidth(35), s.Height(24), s.Align(s.Center), s.Justify(s.Center), s.Gap(4), s.BorderColor(col), s.BorderWidth(.6), s.Radius(4), s.Cursor(s.CursorPointer), s.Hover(s.Background(a.tokens().HoverStrong)), hoverFade).OnClick(b.fn).Children(func() {
 						RenderSymbol(b.icon, 13, col, "")
 						ui.Text(b.label).Style(s.FontSize(11.5), s.TextColor(col), s.NoWrap(true))
@@ -390,11 +394,12 @@ func (a *AppState) renderStatusBar() {
 			ui.Show(a.thumbRunning, func() {
 				ui.Text(a.thumbProgress).Style(s.FontSize(11), s.TextColor(func() s.Color { return a.tokens().Accent }))
 			})
+			a.renderJobProgress()
 
 			ui.Spacer()
 
 			ui.Show(func() bool { return a.statusMsg.Get() != "" }, func() {
-				ui.Text(a.statusMsg).Style(s.FontSize(11), s.TextColor(func() s.Color { return a.tokens().Muted }), s.NoWrap(true), s.Ellipsis("…"), s.MaxWidth(240))
+				ui.Text(a.statusMsg).Style(s.FontSize(11), s.TextColor(func() s.Color { return a.tokens().Muted }), s.SingleLine(true), s.MaxWidth(240))
 			})
 
 			// Refined Apple-native precision grid density control tucked cleanly at bottom-right
@@ -463,6 +468,12 @@ func (a *AppState) renderSortAndFilterPopovers() {
 					a.sortOpen.Set(false)
 					a.ScheduleSavePrefs()
 				})
+				a.sortOptionRow("评分", func() bool { return a.sortField.Get() == library.SortRating }, func() {
+					a.sortField.Set(library.SortRating)
+					a.sortDesc.Set(true)
+					a.sortOpen.Set(false)
+					a.ScheduleSavePrefs()
+				})
 				ui.Divider()
 				ui.Text("排列顺序").Style(s.FontSize(10.5), s.TextColor(func() s.Color { return a.tokens().Muted }), s.Padding(4, 8))
 				a.sortOptionRow("升序", func() bool { return !a.sortDesc.Get() }, func() {
@@ -500,7 +511,7 @@ func (a *AppState) renderSortAndFilterPopovers() {
 						ui.Select(v, items).Label(name+"筛选").Style(s.Width(s.Fill), s.Height(27), s.FontSize(12))
 					})
 				}
-				choice("文件类型", kind, []string{"全部类型", "PNG", "JPG", "WEBP", "GIF", "AVIF", "SVG", "PDF", "HEIC"})
+				choice("文件类型", kind, []string{"全部类型", "PNG", "JPG", "WEBP", "GIF", "AVIF", "SVG", "PDF", "HEIC", "JXL"})
 				choice("缩略图", status, []string{"全部", "已生成", "待生成"})
 				ui.Watch(func() [2]string { return [2]string{kind.Get(), status.Get()} }, func(now, _ [2]string) {
 					v := now[0]
@@ -554,6 +565,27 @@ func (a *AppState) renderSortAndFilterPopovers() {
 					}
 				})
 				ui.Slider(a.colorMinShare, 0.08, 0.60).Style(s.Width(s.Fill))
+			})
+
+			ui.Divider()
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+				ui.Text("最低评分").Style(s.FontSize(11), s.TextColor(func() s.Color { return a.tokens().Text2 }), s.Grow(1))
+				a.renderRatingStars(a.minRating.Get, func(n int) {
+					if a.minRating.Peek() == n {
+						a.minRating.Set(0)
+					} else {
+						a.minRating.Set(n)
+					}
+				}, 12, false)
+			})
+
+			ui.Divider()
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+				a.action("清除筛选", "", func() {
+					a.ClearAllFilters()
+					a.minRating.Set(0)
+				}).Style(s.Width(0), s.Grow(1)).Disabled(func() bool { _ = a.filterRev.Get(); return !a.hasActiveFilter() })
+				a.action("存为智能文件夹", "sparkles", a.OpenSaveSmartFolder).Style(s.Width(0), s.Grow(2)).Disabled(func() bool { _ = a.filterRev.Get(); return !a.hasActiveFilter() })
 			})
 		})
 	})

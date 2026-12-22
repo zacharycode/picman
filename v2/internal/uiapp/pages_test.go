@@ -163,13 +163,27 @@ func TestNativePages(t *testing.T) {
 		t.Fatalf("folder %d", len(a.visibleIdx))
 	}
 	click("全部素材")
+	v.Key(ui.Cmd, ui.KeyK)
+	v.Advance(50 * time.Millisecond)
+	if !a.paletteOpen.Peek() {
+		t.Fatal("⌘K command palette did not open")
+	}
+	shot("palette")
+	v.Key(0, ui.KeyEscape)
+	v.Advance(32 * time.Millisecond)
+	if a.paletteOpen.Peek() {
+		t.Fatal("⌘K command palette did not close on Escape")
+	}
 	v.Key(ui.Cmd, ui.KeyA)
 	shot("multi")
 	if len(a.selectedSet) != 6 {
 		t.Fatalf("multiselect %d", len(a.selectedSet))
 	}
-	click("调整/压缩")
+	click("调整")
 	shot("batch")
+	v.Key(0, ui.KeyEscape)
+	click("压缩")
+	shot("compress")
 	v.Key(0, ui.KeyEscape)
 	a.SelectSingle(1)
 	v.Advance(time.Millisecond * 32)
@@ -218,11 +232,33 @@ func TestNativePages(t *testing.T) {
 	if a.folderHeight.Peek() < 250 {
 		t.Fatalf("folder drag %v", a.folderHeight.Peek())
 	}
-	v.Drag(ui.Point{X: 1075, Y: 414}, ui.Point{X: 1045, Y: 414})
+	rz, ok := v.Find("调整右侧栏宽度")
+	if !ok {
+		t.Fatal("inspector resizer missing")
+	}
+	rx := rz.X + rz.W/2
+	v.Drag(ui.Point{X: rx, Y: 414}, ui.Point{X: rx - 30, Y: 414})
 	v.Advance(30 * time.Millisecond)
-	if a.inspectorWidth.Peek() < 230 {
+	if a.inspectorWidth.Peek() < DefaultInspectorW+25 {
 		t.Fatalf("inspector resize %v", a.inspectorWidth.Peek())
 	}
+	// Dragging far past the minimum stops at MinInspectorW so the panel never squeezes its content.
+	rz, _ = v.Find("调整右侧栏宽度")
+	rx = rz.X + rz.W/2
+	v.Drag(ui.Point{X: rx, Y: 414}, ui.Point{X: rx + 400, Y: 414})
+	v.Advance(30 * time.Millisecond)
+	if a.inspectorWidth.Peek() != MinInspectorW {
+		t.Fatalf("inspector min clamp %v", a.inspectorWidth.Peek())
+	}
+	rz, _ = v.Find("调整右侧栏宽度")
+	rx = rz.X + rz.W/2
+	v.Drag(ui.Point{X: rx, Y: 414}, ui.Point{X: rx - 600, Y: 414})
+	v.Advance(30 * time.Millisecond)
+	if a.inspectorWidth.Peek() != MaxInspectorW {
+		t.Fatalf("inspector max clamp %v", a.inspectorWidth.Peek())
+	}
+	a.inspectorWidth.Set(DefaultInspectorW)
+	v.Advance(30 * time.Millisecond)
 	for _, open := range []bool{false, true} {
 		click("显示/隐藏右侧信息栏")
 		if a.inspectorOpen.Peek() != open {
@@ -455,7 +491,7 @@ func TestNativeFileFlows(t *testing.T) {
 	targetID := r.ID
 	a.cloudOCR.Set(true)
 	a.ocrKey.Set("")
-	a.StartVisionOCRForIndex(i)
+	a.StartCloudOCRForIndex(i)
 	waitUntil(t, v, func() bool { return !a.ocrRunning.Peek() })
 	if a.ocrError.Peek() == "" {
 		t.Fatal("missing key")

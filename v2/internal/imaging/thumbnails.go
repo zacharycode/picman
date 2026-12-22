@@ -17,14 +17,12 @@ import (
 	"picman/internal/protocol"
 )
 
-// Unified Apple Silicon Retina HEIC thumbnail standard (no quality-tier clutter, like Sooty).
-const (
-	ThumbMaxEdge     = 384 // Crisp 2x Retina sharpness for gallery grid & inspector
-	ThumbHEICQuality = 74  // Hardware HEVC Media Engine quality (native Alpha + P3, ~6-12 KB/img)
-)
+// Thumbnails follow the short-edge standard in protocol/thumbspec.go
+// (720 px short edge, long edge capped at 2048, or 6144 for very tall images).
+const ThumbJPEGQuality = protocol.ThumbJPEGQuality
 
 // ThumbnailQuality is kept as a lightweight alias for legacy API/test compatibility;
-// all thumbnails use the single golden 384px HEIC Retina standard.
+// all thumbnails use the single short-edge Retina standard.
 type ThumbnailQuality string
 
 const (
@@ -58,6 +56,16 @@ type GenerateResult struct {
 	Err        error
 }
 
+var heavyDecodeSlot = make(chan struct{}, 1)
+
+func heavyDecode(k protocol.AssetKind, w, h int) bool {
+	switch k {
+	case protocol.KindJPG, protocol.KindHEIC, protocol.KindSVG:
+		return false // ImageIO scales these while decoding
+	}
+	return w <= 0 || h <= 0 || int64(w)*int64(h) > 8_000_000
+}
+
 func hasTransparency(img *image.RGBA) bool {
 	b := img.Bounds()
 	stepY := max(1, b.Dy()/32)
@@ -73,7 +81,7 @@ func hasTransparency(img *image.RGBA) bool {
 	return false
 }
 
-// GenerateOne creates or reuses a Retina 384px hardware-HEIC thumbnail inside the library's
+// GenerateOne creates or reuses a Retina short-edge JPEG thumbnail inside the library's
 // single packfile container (.picman/cache/thumbnails/thumbs.pack), extracts dominant OKLab
 // colors, and computes a 25-byte ThumbHash placeholder — with ZERO temporary files on disk.
 func GenerateOne(root string, asset *library.AssetRecord, overwrite bool) (thumbURI string, origW, origH, thumbW, thumbH, thumbBytes uint32, thumbHash string, palette []protocol.ColorSwatch, err error) {
@@ -94,21 +102,38 @@ func GenerateOne(root string, asset *library.AssetRecord, overwrite bool) (thumb
 					w, h = uint32(pw), uint32(ph)
 				}
 			}
-			return uri, w, h, meta.Width, meta.Height, meta.Length, asset.ThumbHash, asset.Palette, nil
+			if protocol.ThumbMeetsStandard(int(w), int(h), int(meta.Width), int(meta.Height)) {
+				return uri, w, h, meta.Width, meta.Height, meta.Length, asset.ThumbHash, asset.Palette, nil
+			}
 		}
 	}
 
 	// Single-open hardware ImageIO decode + original dimension probe.
+	// The decode size depends on the original's shape (short-edge standard),
+	// so read the header first when the catalog does not know it yet.
 	origW, origH = asset.Width, asset.Height
-	var rgba *image.RGBA
 	if origW == 0 || origH == 0 {
+		if pw, ph, pe := darwin.ProbeDimensions(asset.SourcePath); pe == nil && pw > 0 && ph > 0 {
+			origW, origH = uint32(pw), uint32(ph)
+		}
+	}
+	// Formats without an embedded preview or DCT/tile scaling (PNG, WebP, GIF,
+	// TIFF...) are decoded at full size by ImageIO before downsampling: a
+	// 1170x12000 PNG briefly needs ~56 MB. Let only one such huge decode run at
+	// a time so the 4 generation workers cannot stack several of them.
+	if heavyDecode(asset.Kind, int(origW), int(origH)) {
+		heavyDecodeSlot <- struct{}{}
+		defer func() { <-heavyDecodeSlot }()
+	}
+	var rgba *image.RGBA
+	if edge := protocol.ThumbLongEdge(int(origW), int(origH)); edge > 0 {
+		rgba, err = darwin.DecodeThumbnail(asset.SourcePath, edge)
+	} else {
 		var pw, ph int
-		rgba, pw, ph, err = darwin.DecodeThumbnailWithMeta(asset.SourcePath, ThumbMaxEdge)
+		rgba, pw, ph, err = darwin.DecodeThumbnailWithMeta(asset.SourcePath, protocol.ThumbShortEdge)
 		if pw > 0 && ph > 0 {
 			origW, origH = uint32(pw), uint32(ph)
 		}
-	} else {
-		rgba, err = darwin.DecodeThumbnail(asset.SourcePath, ThumbMaxEdge)
 	}
 	if err != nil || rgba == nil {
 		if err == nil {
@@ -119,38 +144,63 @@ func GenerateOne(root string, asset *library.AssetRecord, overwrite bool) (thumb
 
 	palette = library.ExtractPalette(rgba, 5)
 	thumbHash = EncodeThumbHash(rgba)
+	b := rgba.Bounds()
+	tw, th := uint32(b.Dx()), uint32(b.Dy())
 
-	// Encode directly in memory with Apple Silicon hardware HEVC (supports Alpha + P3).
-	encoded, encErr := darwin.EncodeImageData(rgba, ".heic", ThumbHEICQuality)
-	if encErr != nil || len(encoded) == 0 {
-		// Graceful fallback to JPEG/PNG in-memory bytes inside the same packfile container.
-		usePNG := (asset.Kind == protocol.KindPNG || asset.Kind == protocol.KindWebP || asset.Kind == protocol.KindSVG || asset.Kind == protocol.KindGIF) && hasTransparency(rgba)
+	// Small originals are shown directly: store only the marker.
+	if protocol.ThumbUseOriginal(asset.Kind, int(origW), int(origH), st.Size()) {
+		return putOriginalMarker(pack, key, uri, asset, st, origW, origH, tw, th, thumbHash, palette)
+	}
+
+	// Encode in memory: JPEG for fast decoding (see protocol.ThumbJPEGQuality),
+	// PNG only for images that need their transparency.
+	usePNG := (asset.Kind == protocol.KindPNG || asset.Kind == protocol.KindWebP || asset.Kind == protocol.KindSVG || asset.Kind == protocol.KindGIF || asset.Kind == protocol.KindHEIC || asset.Kind == protocol.KindJXL) && hasTransparency(rgba)
+	var encoded []byte
+	var encErr error
+	if usePNG {
 		var buf bytes.Buffer
-		if usePNG {
-			enc := png.Encoder{CompressionLevel: png.BestSpeed}
-			encErr = enc.Encode(&buf, rgba)
-		} else {
-			encErr = jpeg.Encode(&buf, rgba, &jpeg.Options{Quality: 78})
-		}
-		if encErr != nil {
-			return "", origW, origH, 0, 0, 0, thumbHash, palette, encErr
-		}
+		enc := png.Encoder{CompressionLevel: png.BestSpeed}
+		encErr = enc.Encode(&buf, rgba)
 		encoded = buf.Bytes()
+	} else {
+		encoded, encErr = darwin.EncodeImageData(rgba, ".jpg", ThumbJPEGQuality)
+		if encErr != nil || len(encoded) == 0 {
+			var buf bytes.Buffer
+			encErr = jpeg.Encode(&buf, rgba, &jpeg.Options{Quality: ThumbJPEGQuality})
+			encoded = buf.Bytes()
+		}
+	}
+	if encErr != nil {
+		return "", origW, origH, 0, 0, 0, thumbHash, palette, encErr
+	}
+	if protocol.ThumbOriginalNotLarger(asset.Kind, int(origW), int(origH), st.Size(), int64(len(encoded))) {
+		return putOriginalMarker(pack, key, uri, asset, st, origW, origH, tw, th, thumbHash, palette)
 	}
 
 	if latest, e := os.Stat(asset.SourcePath); e != nil || !os.SameFile(st, latest) || !latest.ModTime().Equal(st.ModTime()) {
 		return "", origW, origH, 0, 0, 0, thumbHash, palette, fmt.Errorf("源文件有变化，请重试")
 	}
 
-	b := rgba.Bounds()
-	tw, th := uint32(b.Dx()), uint32(b.Dy())
 	if err := pack.Put(key, encoded, tw, th); err != nil {
 		return "", origW, origH, tw, th, 0, thumbHash, palette, err
 	}
 	return uri, origW, origH, tw, th, uint32(len(encoded)), thumbHash, palette, nil
 }
 
-// GenerateBatch runs bounded concurrent HEIC thumbnail, ThumbHash & palette generation.
+// putOriginalMarker records that asset is displayed from its original (see
+// protocol.ThumbUseOriginal). The entry keeps the displayed size, so it meets
+// the thumbnail standard and is reused like a real thumbnail.
+func putOriginalMarker(pack *protocol.ThumbPack, key, uri string, asset *library.AssetRecord, st os.FileInfo, origW, origH, tw, th uint32, thumbHash string, palette []protocol.ColorSwatch) (string, uint32, uint32, uint32, uint32, uint32, string, []protocol.ColorSwatch, error) {
+	if latest, e := os.Stat(asset.SourcePath); e != nil || !os.SameFile(st, latest) || !latest.ModTime().Equal(st.ModTime()) {
+		return "", origW, origH, 0, 0, 0, thumbHash, palette, fmt.Errorf("源文件有变化，请重试")
+	}
+	if err := pack.Put(key, protocol.ThumbOriginalMarker, tw, th); err != nil {
+		return "", origW, origH, tw, th, 0, thumbHash, palette, err
+	}
+	return uri, origW, origH, tw, th, uint32(len(protocol.ThumbOriginalMarker)), thumbHash, palette, nil
+}
+
+// GenerateBatch runs bounded concurrent thumbnail, ThumbHash & palette generation.
 func GenerateBatch(
 	ctx context.Context,
 	root string,

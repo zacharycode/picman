@@ -23,6 +23,7 @@ const (
 	SortDate
 	SortSize
 	SortType
+	SortRating
 )
 
 // AssetRecord is a compact in-memory entry designed to keep 25k-100k libraries
@@ -43,9 +44,11 @@ type AssetRecord struct {
 	ModifiedUnix            int64
 	ModifiedAt              string
 	Favorite                bool
+	Rating                  uint8 // 0 = unrated, 1..5
 	Note                    string
 	Tags                    []string // interned tag strings
 	ExtraSearch             string   // only allocated when Note or Tags are non-empty!
+	PinyinSearch            string   // only allocated when Name/Folder/Note/Tags contain CJK!
 	ThumbWidth, ThumbHeight uint32
 	ThumbSizeKB             uint64
 	ThumbnailReady          bool
@@ -83,17 +86,22 @@ type FilterQuery struct {
 	Tag           string
 	Kind          protocol.AssetKind
 	FavoritesOnly bool
+	UntaggedOnly  bool
+	MinRating     uint8 // 0 = any
 	Query         string
 	HasColor      bool
 	TargetColor   OKLab
 	ColorDist     float32 // e.g. 0.16 in OKLab
 	ColorMinShare float32 // e.g. 0.15
+	// Text, when set, lets the search words also match text recognized inside images.
+	Text *TextIndex
 }
 
 type Catalog struct {
 	byID          map[string]int
 	foldersOnDisk []string
 	order         []string
+	pinned        map[string]bool
 	Root          string
 	Name          string
 	Assets        []AssetRecord
@@ -167,6 +175,35 @@ func buildExtraSearch(note string, tags []string) string {
 	return b.String()
 }
 
+// buildPinyinSearch indexes the Pinyin initials and full Pinyin of the name, folder
+// and tags. Notes are left out: free text produces long initial strings in which short
+// queries match by accident.
+func buildPinyinSearch(name, folder, _ string, tags []string) string {
+	var b strings.Builder
+	add := func(s string) {
+		ini, full := pinyinForms(s)
+		if ini == "" {
+			return
+		}
+		if b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(ini)
+		if full != ini {
+			b.WriteByte(' ')
+			b.WriteString(full)
+		}
+	}
+	add(name)
+	if folder != "" && folder != "/" {
+		add(folder)
+	}
+	for _, t := range tags {
+		add(t)
+	}
+	return b.String()
+}
+
 var swatchNames = [...]string{"swatch-blue", "swatch-violet", "swatch-emerald", "swatch-amber", "swatch-rose", "swatch-cyan"}
 
 func deterministicSwatch(rel string) string {
@@ -193,6 +230,46 @@ func ScanDirectory(root string) (*Catalog, error) {
 		return nil, fmt.Errorf("%s is not a directory", absRoot)
 	}
 
+	records, discoveredDirs := scanTree(absRoot, "/", true)
+	cat := newCatalog(absRoot, len(records))
+	cat.foldersOnDisk = discoveredDirs
+	folderLowerCache := make(map[string]string, len(discoveredDirs)+1)
+	for i := range records {
+		cat.adoptRecord(&records[i], folderLowerCache)
+	}
+	cat.Assets = records
+
+	slices.SortFunc(cat.Assets, func(a, b AssetRecord) int {
+		return strings.Compare(a.RelativePath, b.RelativePath)
+	})
+	cat.rebuildDerivedStats()
+	return cat, nil
+}
+
+// adoptRecord interns a freshly scanned record's strings into c and fills derived search fields.
+func (c *Catalog) adoptRecord(rec *AssetRecord, folderLowerCache map[string]string) {
+	f := c.internStr(rec.Folder)
+	rec.Folder = f
+	fl, ok := folderLowerCache[f]
+	if !ok {
+		fl = c.internStr(normalized(f))
+		folderLowerCache[f] = fl
+	}
+	rec.FolderLower = fl
+	for j := range rec.Tags {
+		rec.Tags[j] = c.internStr(rec.Tags[j])
+	}
+	rec.PinyinSearch = buildPinyinSearch(rec.Name, rec.Folder, rec.Note, rec.Tags)
+}
+
+func folderToRel(folderSlash string) string {
+	return strings.TrimPrefix(folderSlash, "/")
+}
+
+// scanTree lists image files under startFolder ("/" or "/A/B"). With recursive it walks
+// every subdirectory in parallel; otherwise it lists startFolder alone. It returns raw
+// records (not interned) and the folder slashes of every subdirectory it saw.
+func scanTree(absRoot, startFolder string, recursive bool) ([]AssetRecord, []string) {
 	lookup := cachedFiles(absRoot)
 
 	type dirTask struct {
@@ -200,16 +277,24 @@ func ScanDirectory(root string) (*Catalog, error) {
 		relSlash    string // "" for root, "Icons/Nav" for subdirs
 		folderSlash string // "/" for root, "/Icons/Nav" for subdirs
 	}
+	startRel := folderToRel(startFolder)
+	start := dirTask{absPath: filepath.Join(absRoot, filepath.FromSlash(startRel)), relSlash: startRel, folderSlash: startFolder}
+	if startRel == "" {
+		start = dirTask{absPath: absRoot, relSlash: "", folderSlash: "/"}
+	}
 
 	// Single-pass concurrent directory traversal using a synchronized dynamic work queue.
 	var qMu sync.Mutex
 	qCond := sync.NewCond(&qMu)
 	queue := make([]dirTask, 0, 256)
-	queue = append(queue, dirTask{absPath: absRoot, relSlash: "", folderSlash: "/"})
+	queue = append(queue, start)
 	inFlight := 1
 	var discoveredDirs []string
 
-	workers := min(max(4, runtime.NumCPU()), 10)
+	workers := 1
+	if recursive {
+		workers = min(max(4, runtime.NumCPU()), 10)
+	}
 	results := make([][]AssetRecord, workers)
 	var wg sync.WaitGroup
 	for w := 0; w < workers; w++ {
@@ -262,12 +347,14 @@ func ScanDirectory(root string) (*Catalog, error) {
 						}
 					}
 
-					if len(subdirs) > 0 {
+					if len(subRelPaths) > 0 {
 						qMu.Lock()
-						queue = append(queue, subdirs...)
-						inFlight += len(subdirs)
+						if recursive {
+							queue = append(queue, subdirs...)
+							inFlight += len(subdirs)
+							qCond.Broadcast()
+						}
 						discoveredDirs = append(discoveredDirs, subRelPaths...)
-						qCond.Broadcast()
 						qMu.Unlock()
 					}
 
@@ -317,6 +404,7 @@ func ScanDirectory(root string) (*Catalog, error) {
 							Favorite:     meta.Favorite,
 							Note:         meta.Note,
 							Tags:         meta.Tags,
+							Rating:       uint8(min(max(meta.Rating, 0), 5)),
 							ExtraSearch:  buildExtraSearch(meta.Note, meta.Tags),
 							Swatch:       deterministicSwatch(relPath),
 						}
@@ -341,32 +429,11 @@ func ScanDirectory(root string) (*Catalog, error) {
 	for _, r := range results {
 		total += len(r)
 	}
-	cat := newCatalog(absRoot, total)
-	cat.foldersOnDisk = discoveredDirs
-	folderLowerCache := make(map[string]string, len(discoveredDirs)+1)
+	out := make([]AssetRecord, 0, total)
 	for _, r := range results {
-		for i := range r {
-			rec := &r[i]
-			f := cat.internStr(rec.Folder)
-			rec.Folder = f
-			fl, ok := folderLowerCache[f]
-			if !ok {
-				fl = cat.internStr(normalized(f))
-				folderLowerCache[f] = fl
-			}
-			rec.FolderLower = fl
-			for j := range rec.Tags {
-				rec.Tags[j] = cat.internStr(rec.Tags[j])
-			}
-			cat.Assets = append(cat.Assets, *rec)
-		}
+		out = append(out, r...)
 	}
-
-	slices.SortFunc(cat.Assets, func(a, b AssetRecord) int {
-		return strings.Compare(a.RelativePath, b.RelativePath)
-	})
-	cat.rebuildDerivedStats()
-	return cat, nil
+	return out, discoveredDirs
 }
 
 // LoadFromSnapshot restores a Catalog from .picman/cache/catalog.jsonl.
@@ -432,9 +499,11 @@ func LoadFromSnapshot(root string) (*Catalog, bool) {
 			ModifiedUnix:   modUnix,
 			ModifiedAt:     a.ModifiedAt,
 			Favorite:       a.Favorite,
+			Rating:         uint8(min(max(a.Rating, 0), 5)),
 			Note:           a.Note,
 			Tags:           tags,
 			ExtraSearch:    buildExtraSearch(a.Note, tags),
+			PinyinSearch:   buildPinyinSearch(a.Name, folder, a.Note, tags),
 			ThumbnailReady: a.ThumbnailReady,
 			ThumbnailPath:  thumbPath,
 			ThumbHash:      a.ThumbHash,
@@ -478,6 +547,7 @@ func (c *Catalog) SaveSnapshot() error {
 			Kind:         a.Kind,
 			SizeKB:       a.SizeKB,
 			Favorite:     a.Favorite,
+			Rating:       int(a.Rating),
 			Note:         a.Note,
 			Tags:         a.Tags,
 			ModifiedAt:   a.ModifiedAt, ModifiedUnix: a.ModifiedUnix,
@@ -502,7 +572,7 @@ func (c *Catalog) SaveSnapshot() error {
 			ca.ThumbnailPath = &tp
 			if _, isPack := protocol.ParsePackThumbURI(tp); isPack {
 				q := "retina"
-				format := "heic"
+				format := "jpeg"
 				ca.ThumbnailQuality = &q
 				ca.ThumbnailFormat = &format
 			} else {
@@ -586,7 +656,7 @@ func (c *Catalog) rebuildDerivedStats() {
 		c.Tags = append(c.Tags, t)
 	}
 	sort.Strings(c.Tags)
-	if len(c.order) > 0 {
+	if len(c.order) > 0 || len(c.pinned) > 0 {
 		c.ApplyFolderOrder(c.order)
 	}
 }
@@ -594,82 +664,143 @@ func (c *Catalog) rebuildDerivedStats() {
 // Filter scans the catalog in a single tight pass writing matching indices into dst.
 func (c *Catalog) Filter(q FilterQuery, dst []int) []int {
 	dst = dst[:0]
-	var tokens []string
-	if trimmed := strings.TrimSpace(q.Query); trimmed != "" {
-		tokens = strings.Fields(normalized(trimmed))
-	}
-	folderPrefix := ""
-	filterFolder := q.Folder != "" && q.Folder != "/"
-	if filterFolder && !q.ExactFolder {
-		folderPrefix = q.Folder + "/"
-	}
-	colorDist := q.ColorDist
-	if colorDist <= 0 {
-		colorDist = 0.16
-	}
-	colorMinShare := q.ColorMinShare
-	if colorMinShare <= 0 {
-		colorMinShare = 0.12
-	}
-
-	assets := c.Assets
-	for i := range assets {
-		a := &assets[i]
-		if q.FavoritesOnly && !a.Favorite {
-			continue
+	m := newMatcher(q)
+	defer m.release()
+	for i := range c.Assets {
+		if m.match(&c.Assets[i]) {
+			dst = append(dst, i)
 		}
-		if q.Kind != "" && a.Kind != q.Kind {
-			continue
-		}
-		if filterFolder {
-			if q.ExactFolder {
-				if a.Folder != q.Folder {
-					continue
-				}
-			} else if a.Folder != q.Folder && !strings.HasPrefix(a.Folder, folderPrefix) {
-				continue
-			}
-		}
-		if q.Tag != "" {
-			hasTag := false
-			for _, t := range a.Tags {
-				if t == q.Tag {
-					hasTag = true
-					break
-				}
-			}
-			if !hasTag {
-				continue
-			}
-		}
-		if len(tokens) > 0 {
-			matched := true
-			for _, tok := range tokens {
-				if !strings.Contains(a.NameLower, tok) &&
-					!strings.Contains(a.FolderLower, tok) &&
-					(a.ExtraSearch == "" || !strings.Contains(a.ExtraSearch, tok)) {
-					matched = false
-					break
-				}
-			}
-			if !matched {
-				continue
-			}
-		}
-		if q.HasColor {
-			if !MatchesColor(a.PaletteOKLab, a.PaletteShares, q.TargetColor, colorDist, colorMinShare) {
-				continue
-			}
-		}
-		dst = append(dst, i)
 	}
 	return dst
 }
 
+// FilterOrdered is Filter walking the catalog in order (a permutation of its indices,
+// typically a cached sort), so the result is already sorted.
+func (c *Catalog) FilterOrdered(q FilterQuery, order []int, dst []int) []int {
+	dst = dst[:0]
+	m := newMatcher(q)
+	defer m.release()
+	for _, i := range order {
+		if m.match(&c.Assets[i]) {
+			dst = append(dst, i)
+		}
+	}
+	return dst
+}
+
+type matcher struct {
+	q             FilterQuery
+	tokens        []string
+	folderPrefix  string
+	filterFolder  bool
+	colorDist     float32
+	colorMinShare float32
+	text          *TextIndex // read-locked while the matcher is in use
+}
+
+func newMatcher(q FilterQuery) matcher {
+	m := matcher{q: q}
+	if trimmed := strings.TrimSpace(q.Query); trimmed != "" {
+		m.tokens = strings.Fields(normalized(trimmed))
+	}
+	m.filterFolder = q.Folder != "" && q.Folder != "/"
+	if m.filterFolder && !q.ExactFolder {
+		m.folderPrefix = q.Folder + "/"
+	}
+	m.colorDist = q.ColorDist
+	if m.colorDist <= 0 {
+		m.colorDist = 0.16
+	}
+	m.colorMinShare = q.ColorMinShare
+	if m.colorMinShare <= 0 {
+		m.colorMinShare = 0.12
+	}
+	if len(m.tokens) > 0 && q.Text != nil {
+		m.text = q.Text
+		m.text.mu.RLock()
+	} else {
+		m.q.Text = nil
+	}
+	return m
+}
+
+// release ends the matcher's read access to the text index.
+func (m *matcher) release() {
+	if m.text != nil {
+		m.text.mu.RUnlock()
+		m.text = nil
+	}
+}
+
+func (m *matcher) match(a *AssetRecord) bool {
+	q := &m.q
+	if q.FavoritesOnly && !a.Favorite {
+		return false
+	}
+	if q.UntaggedOnly && len(a.Tags) > 0 {
+		return false
+	}
+	if q.MinRating > 0 && a.Rating < q.MinRating {
+		return false
+	}
+	if q.Kind != "" && a.Kind != q.Kind {
+		return false
+	}
+	if m.filterFolder {
+		if q.ExactFolder {
+			if a.Folder != q.Folder {
+				return false
+			}
+		} else if a.Folder != q.Folder && !strings.HasPrefix(a.Folder, m.folderPrefix) {
+			return false
+		}
+	}
+	if q.Tag != "" && !slices.Contains(a.Tags, q.Tag) {
+		return false
+	}
+	for _, tok := range m.tokens {
+		if !strings.Contains(a.NameLower, tok) &&
+			!strings.Contains(a.FolderLower, tok) &&
+			(a.ExtraSearch == "" || !strings.Contains(a.ExtraSearch, tok)) &&
+			(a.PinyinSearch == "" || !strings.Contains(a.PinyinSearch, tok)) &&
+			(m.text == nil || !m.text.matchText(a, tok)) {
+			return false
+		}
+	}
+	if q.HasColor && !MatchesColor(a.PaletteOKLab, a.PaletteShares, q.TargetColor, m.colorDist, m.colorMinShare) {
+		return false
+	}
+	return true
+}
+
 // Sort sorts a slice of catalog indices in place using reflection-free generic pdqsort.
 func (c *Catalog) Sort(indices []int, field SortField, desc bool) {
+	slices.SortFunc(indices, c.comparator(field, desc))
+}
+
+// SortedOrder returns order (reused if it is a permutation of the current catalog)
+// sorted by field. A still-sorted order is verified in one linear pass and returned
+// as is, so repeated filtering never pays for a full sort; a nearly sorted order
+// re-sorts cheaply. The second result reports whether a sort was needed.
+func (c *Catalog) SortedOrder(order []int, field SortField, desc bool) ([]int, bool) {
+	cmpFn := c.comparator(field, desc)
+	if len(order) == len(c.Assets) {
+		if slices.IsSortedFunc(order, cmpFn) {
+			return order, false
+		}
+	} else {
+		order = order[:0]
+		for i := range c.Assets {
+			order = append(order, i)
+		}
+	}
+	slices.SortFunc(order, cmpFn)
+	return order, true
+}
+
+func (c *Catalog) comparator(field SortField, desc bool) func(ia, ib int) int {
 	assets := c.Assets
-	slices.SortFunc(indices, func(ia, ib int) int {
+	return func(ia, ib int) int {
 		a := &assets[ia]
 		b := &assets[ib]
 		var order int
@@ -680,6 +811,8 @@ func (c *Catalog) Sort(indices []int, field SortField, desc bool) {
 			order = cmp.Compare(a.SizeKB, b.SizeKB)
 		case SortType:
 			order = cmp.Compare(a.Kind, b.Kind)
+		case SortRating:
+			order = cmp.Compare(a.Rating, b.Rating)
 		}
 		if order == 0 && field != SortSize {
 			order = naturalOrder(a.NameLower, b.NameLower)
@@ -691,7 +824,7 @@ func (c *Catalog) Sort(indices []int, field SortField, desc bool) {
 			return -order
 		}
 		return order
-	})
+	}
 }
 
 func naturalOrder(a, b string) int {

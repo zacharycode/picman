@@ -33,6 +33,7 @@ const (
 	KindSVG  AssetKind = "svg"
 	KindPDF  AssetKind = "pdf"
 	KindHEIC AssetKind = "heic"
+	KindJXL  AssetKind = "jxl"
 )
 
 // KindFromExt maps a filename or extension to its AssetKind.
@@ -54,6 +55,8 @@ func KindFromExt(name string) (AssetKind, bool) {
 		return KindPDF, true
 	case ".heic", ".heif":
 		return KindHEIC, true
+	case ".jxl":
+		return KindJXL, true
 	default:
 		return "", false
 	}
@@ -61,9 +64,27 @@ func KindFromExt(name string) (AssetKind, bool) {
 
 // LibrarySettings represents .picman/settings.json (v1), preserving unknown fields.
 type LibrarySettings struct {
-	Version     int                        `json:"version"`
-	FolderOrder []string                   `json:"folderOrder,omitempty"`
-	Extra       map[string]json.RawMessage `json:"-"`
+	Version       int                        `json:"version"`
+	FolderOrder   []string                   `json:"folderOrder,omitempty"`
+	PinnedFolders []string                   `json:"pinnedFolders,omitempty"`
+	SmartFolders  []SmartFolder              `json:"smartFolders,omitempty"`
+	Extra         map[string]json.RawMessage `json:"-"`
+}
+
+// SmartFolder is a saved set of filters shown in the sidebar. It is stored in the
+// library so it travels with it; clients that do not know it keep it as an unknown field.
+type SmartFolder struct {
+	ID            string    `json:"id"`
+	Name          string    `json:"name"`
+	Query         string    `json:"query,omitempty"`
+	Folder        string    `json:"folder,omitempty"`
+	Tag           string    `json:"tag,omitempty"`
+	Kind          AssetKind `json:"kind,omitempty"`
+	FavoritesOnly bool      `json:"favoritesOnly,omitempty"`
+	UntaggedOnly  bool      `json:"untaggedOnly,omitempty"`
+	MinRating     int       `json:"minRating,omitempty"`
+	Color         string    `json:"color,omitempty"` // "#RRGGBB" dominant color
+	ColorMinShare float64   `json:"colorMinShare,omitempty"`
 }
 
 func (s *LibrarySettings) UnmarshalJSON(data []byte) error {
@@ -73,6 +94,8 @@ func (s *LibrarySettings) UnmarshalJSON(data []byte) error {
 	}
 	s.Version = MetadataSchemaVersion
 	s.FolderOrder = nil
+	s.PinnedFolders = nil
+	s.SmartFolders = nil
 	s.Extra = make(map[string]json.RawMessage)
 
 	for k, v := range raw {
@@ -84,6 +107,10 @@ func (s *LibrarySettings) UnmarshalJSON(data []byte) error {
 			}
 		case "folderOrder":
 			_ = json.Unmarshal(v, &s.FolderOrder)
+		case "pinnedFolders":
+			_ = json.Unmarshal(v, &s.PinnedFolders)
+		case "smartFolders":
+			_ = json.Unmarshal(v, &s.SmartFolders)
 		default:
 			s.Extra[k] = v
 		}
@@ -92,7 +119,7 @@ func (s *LibrarySettings) UnmarshalJSON(data []byte) error {
 }
 
 func (s LibrarySettings) MarshalJSON() ([]byte, error) {
-	out := make(map[string]any, len(s.Extra)+2)
+	out := make(map[string]any, len(s.Extra)+4)
 	for k, v := range s.Extra {
 		out[k] = v
 	}
@@ -103,6 +130,12 @@ func (s LibrarySettings) MarshalJSON() ([]byte, error) {
 	out["version"] = ver
 	if s.FolderOrder != nil {
 		out["folderOrder"] = s.FolderOrder
+	}
+	if len(s.PinnedFolders) > 0 {
+		out["pinnedFolders"] = s.PinnedFolders
+	}
+	if len(s.SmartFolders) > 0 {
+		out["smartFolders"] = s.SmartFolders
 	}
 	return json.MarshalIndent(out, "", "  ")
 }
@@ -115,6 +148,7 @@ type AssetMetadata struct {
 	Tags       []string                   `json:"tags,omitempty"`
 	SourceURL  string                     `json:"sourceUrl,omitempty"`
 	CapturedAt string                     `json:"capturedAt,omitempty"`
+	Rating     int                        `json:"rating,omitempty"` // 0 = unrated, 1..5 stars
 	Extra      map[string]json.RawMessage `json:"-"`
 }
 
@@ -136,6 +170,9 @@ func (m *AssetMetadata) UnmarshalJSON(data []byte) error {
 			_ = json.Unmarshal(v, &m.SourceURL)
 		case "capturedAt":
 			_ = json.Unmarshal(v, &m.CapturedAt)
+		case "rating":
+			_ = json.Unmarshal(v, &m.Rating)
+			m.Rating = min(max(m.Rating, 0), 5)
 		default:
 			m.Extra[k] = v
 		}
@@ -163,12 +200,15 @@ func (m AssetMetadata) MarshalJSON() ([]byte, error) {
 	if m.CapturedAt != "" {
 		out["capturedAt"] = m.CapturedAt
 	}
+	if m.Rating > 0 {
+		out["rating"] = min(m.Rating, 5)
+	}
 	return json.Marshal(out)
 }
 
 // IsEmpty returns true when the metadata carries no user or extra fields.
 func (m AssetMetadata) IsEmpty() bool {
-	return !m.Favorite && m.Note == "" && len(m.Tags) == 0 && m.SourceURL == "" && m.CapturedAt == "" && len(m.Extra) == 0
+	return !m.Favorite && m.Note == "" && len(m.Tags) == 0 && m.SourceURL == "" && m.CapturedAt == "" && m.Rating == 0 && len(m.Extra) == 0
 }
 
 // FolderMetadata represents .picman.folder.json (v1), preserving unknown top-level fields.
@@ -258,6 +298,7 @@ type CatalogAsset struct {
 	Height           *uint32       `json:"height,omitempty"`
 	Tags             []string      `json:"tags"`
 	Favorite         bool          `json:"favorite"`
+	Rating           int           `json:"rating,omitempty"`
 	Note             string        `json:"note"`
 	ModifiedUnix     int64         `json:"modifiedUnix,omitempty"`
 	ModifiedAt       string        `json:"modifiedAt"`

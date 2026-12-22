@@ -1,20 +1,28 @@
 package uiapp
 
 import (
+	"time"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
 
+const searchDebounce = 30 * time.Millisecond
+
 // View constructs the exact 2-row shell of original Picman v0.1.97:
 // Row 1: 38px global top bar (traffic lights + Inspector toggle + Settings)
 // Row 2: Sidebar (218px) | Center Assets Pane (ViewToolbar + TagBar + MultiSelectBar + GPU Grid + StatusBar) | Inspector (202px)
+
 func (a *AppState) View() {
 	a.ctx = ui.Current()
 	a.ApplyTheme()
+	a.startBridge()
 
 	a.lightbox.InitAnimations()
 	a.bindWorkspace()
+	a.bindTextIndex()
+	a.bindRecorder()
 
 	// Trim GPU texture & Lightbox caches when window is hidden to save RAM & battery
 	ui.Effect(func() {
@@ -34,7 +42,7 @@ func (a *AppState) View() {
 		_ = a.activeTag.Get()
 		_ = a.activeKind.Get()
 		_ = a.thumbFilter.Get()
-		_ = a.searchQuery.Get()
+		_ = a.minRating.Get()
 		_ = a.colorIndex.Get()
 		_ = a.colorMinShare.Get()
 		_ = a.customColorHex.Get()
@@ -43,8 +51,28 @@ func (a *AppState) View() {
 		return true
 	}, func(_, _ bool) { a.RecomputeFilter() }, nil)
 
+	// Search is debounced so a burst of keystrokes (or an IME commit) filters once.
+	ui.WatchFunc(func() string { return a.searchQuery.Get() }, func(_, q string) {
+		if a.searchCancel != nil {
+			a.searchCancel()
+			a.searchCancel = nil
+		}
+		if q == "" {
+			a.RecomputeFilter()
+			return
+		}
+		a.searchCancel = a.ctx.After(searchDebounce, func() {
+			a.searchCancel = nil
+			a.RecomputeFilter()
+		})
+	}, nil)
+
 	// Global keyboard shortcuts (guarding text inputs via FocusTakesText)
 	ui.Shortcut(0, ui.KeyEscape, func() {
+		if a.paletteOpen.Peek() {
+			a.CloseCommandPalette()
+			return
+		}
 		if a.activeModal.Peek() != ModalNone {
 			a.closeDialog()
 			return
@@ -67,6 +95,21 @@ func (a *AppState) View() {
 		a.ClearSelection()
 	})
 
+	// ⌘K opens/closes the Sooty-style Command Palette (folders, tags, libraries, actions + pinyin!)
+	ui.Shortcut(ui.Cmd, ui.KeyK, func() {
+		if a.activeModal.Peek() != ModalNone {
+			return
+		}
+		if a.lightbox.IsOpen() {
+			a.lightbox.Close()
+		}
+		if a.paletteOpen.Peek() {
+			a.CloseCommandPalette()
+		} else {
+			a.OpenCommandPalette()
+		}
+	})
+
 	// ⌘F focuses the unified topbar search input immediately
 	ui.Shortcut(ui.Cmd, ui.KeyF, func() {
 		if a.activeModal.Peek() != ModalNone || a.lightbox.IsOpen() {
@@ -83,6 +126,10 @@ func (a *AppState) View() {
 			return
 		}
 		if a.lightbox.IsOpen() {
+			if a.lightbox.slideshow.Peek() {
+				a.lightbox.ToggleSlidePause()
+				return
+			}
 			a.lightbox.Close()
 			return
 		}
@@ -97,6 +144,34 @@ func (a *AppState) View() {
 			}
 		}
 	})
+
+	// P plays or stops a slideshow (from the gallery or the lightbox).
+	ui.Shortcut(0, ui.KeyP, func() {
+		if a.ctx.FocusTakesText() || a.activeModal.Peek() != ModalNone || a.navSection.Peek() == NavTrash {
+			return
+		}
+		a.lightbox.ToggleSlideshow()
+	})
+
+	// Ratings: 0–5 in the gallery, ⌥0–⌥5 anywhere (0 and 1 zoom in the lightbox).
+	for n, key := range []ui.Key{ui.Key0, ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5} {
+		rating := n
+		ui.Shortcut(ui.Alt, key, func() {
+			if a.ctx.FocusTakesText() || a.activeModal.Peek() != ModalNone || a.navSection.Peek() == NavTrash {
+				return
+			}
+			a.SetRatingSelected(rating)
+		})
+		if key == ui.Key0 || key == ui.Key1 {
+			continue // registered below together with the lightbox zoom keys
+		}
+		ui.Shortcut(0, key, func() {
+			if a.ctx.FocusTakesText() || a.activeModal.Peek() != ModalNone || a.navSection.Peek() == NavTrash || a.lightbox.IsOpen() {
+				return
+			}
+			a.SetRatingSelected(rating)
+		})
+	}
 
 	ui.Shortcut(0, ui.KeyEnter, func() {
 		if (a.activeModal.Peek() == ModalCollect || a.activeModal.Peek() == ModalMove) && !a.ctx.FocusTakesText() {
@@ -121,13 +196,17 @@ func (a *AppState) View() {
 	for _, k := range []ui.Key{ui.KeyLeft, ui.KeyRight, ui.KeyUp, ui.KeyDown} {
 		for _, mods := range []ui.Modifiers{0, ui.Shift} {
 			ui.Shortcut(mods, k, func() {
-				if a.ctx.FocusTakesText() || a.navSection.Peek() == NavTrash {
-					return
-				}
 				vertical := k == ui.KeyUp || k == ui.KeyDown
 				delta := 1
 				if k == ui.KeyUp || k == ui.KeyLeft {
 					delta = -1
+				}
+				if a.paletteOpen.Peek() && vertical && mods == 0 {
+					a.stepPaletteSelection(delta)
+					return
+				}
+				if a.ctx.FocusTakesText() || a.navSection.Peek() == NavTrash {
+					return
 				}
 				if (a.activeModal.Peek() == ModalCollect || a.activeModal.Peek() == ModalMove) && vertical {
 					a.stepFolder(delta)
@@ -218,7 +297,14 @@ func (a *AppState) View() {
 	for _, key := range []ui.Key{ui.Key0, ui.Key1, ui.KeyMinus, ui.KeyEqual, ui.KeyF, ui.KeyB} {
 		k := key
 		ui.Shortcut(0, k, func() {
-			if a.activeModal.Peek() != ModalNone || a.ctx.FocusTakesText() || !a.lightbox.IsOpen() {
+			if a.activeModal.Peek() != ModalNone || a.ctx.FocusTakesText() {
+				return
+			}
+			if !a.lightbox.IsOpen() {
+				// In the gallery 0 clears and 1 sets one star.
+				if (k == ui.Key0 || k == ui.Key1) && a.navSection.Peek() != NavTrash {
+					a.SetRatingSelected(map[ui.Key]int{ui.Key0: 0, ui.Key1: 1}[k])
+				}
 				return
 			}
 			switch k {
@@ -297,6 +383,7 @@ func (a *AppState) View() {
 							ui.Show(func() bool { return a.navSection.Get() != NavTrash }, func() {
 								ui.Column().Style(fill).Children(func() {
 									a.renderActiveFilterBar()
+									a.renderDuplicatesBar()
 									a.renderMultiSelectBar()
 									a.gallery.Render()
 									a.renderStatusBar()
@@ -322,6 +409,9 @@ func (a *AppState) View() {
 
 		// Right-slide Settings Drawer & Dialog Modals
 		a.renderModals()
+
+		// ⌘K Sooty Command Palette overlay
+		a.renderCommandPalette()
 
 		// Toast notifications
 		ui.ToastViewport(func(v ui.Element) {

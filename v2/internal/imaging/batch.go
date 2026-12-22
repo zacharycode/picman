@@ -111,7 +111,7 @@ func saveEncodedAtomically(path string, img *image.RGBA, quality int) error {
 			err = closeErr
 		}
 	case ".jpg", ".jpeg", ".heic", ".heif", ".png":
-		err = darwin.EncodeImage(img, tmpName, ext, quality)
+		err = darwin.EncodeImageWithMetadata(img, tmpName, ext, quality, path)
 	default:
 		return fmt.Errorf("不支持原格式写回 %s", ext)
 	}
@@ -132,56 +132,142 @@ func saveEncodedAtomically(path string, img *image.RGBA, quality int) error {
 }
 
 // RotateFile rotates an image file in place by quarterTurns * 90° clockwise.
+//
+// JPEG and HEIC are rotated losslessly by rewriting only the orientation tag, so
+// repeated rotation never degrades quality and EXIF/GPS/color profile stay intact.
+// PNG and WebP use lossless codecs, so their pixels are rotated and re-encoded
+// with the original metadata copied over.
 func RotateFile(path string, quarterTurns int) (int, int, error) {
+	turns := ((quarterTurns % 4) + 4) % 4
+	ext := strings.ToLower(filepath.Ext(path))
+	if turns == 0 {
+		return darwin.ProbeDimensions(path)
+	}
+	switch ext {
+	case ".jpg", ".jpeg", ".heic", ".heif":
+		if w, h, err := rotateByOrientation(path, turns); err == nil {
+			return w, h, nil
+		}
+		// Fall through to pixel rotation if the container refuses a lossless rewrite.
+	}
 	img, err := darwin.DecodeFull(path)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, fmt.Errorf("读取失败：%w", err)
 	}
-	rot := RotateRGBA(img, quarterTurns)
-	if err := saveEncodedAtomically(path, rot, 92); err != nil {
+	rot := RotateRGBA(img, turns)
+	if err := saveEncodedAtomically(path, rot, 95); err != nil {
 		return 0, 0, err
 	}
 	return rot.Bounds().Dx(), rot.Bounds().Dy(), nil
 }
 
-// ProcessFile resizes and/or compresses an image file in place according to BatchOptions.
-func ProcessFile(path string, opts BatchOptions) (int, int, error) {
-	src, err := darwin.DecodeFull(path)
+// RotateOrientation composes EXIF orientation o with a clockwise rotation of quarterTurns.
+func RotateOrientation(o, quarterTurns int) int {
+	if o < 1 || o > 8 {
+		o = 1
+	}
+	next := map[int]int{1: 6, 6: 3, 3: 8, 8: 1, 2: 7, 7: 4, 4: 5, 5: 2}
+	for range ((quarterTurns % 4) + 4) % 4 {
+		o = next[o]
+	}
+	return o
+}
+
+func rotateByOrientation(path string, turns int) (int, int, error) {
+	o, err := darwin.ReadOrientation(path)
 	if err != nil {
 		return 0, 0, err
 	}
-	b := src.Bounds()
-	w, h := b.Dx(), b.Dy()
-	targetW, targetH := w, h
+	return replaceAtomically(path, func(tmp string) error {
+		return darwin.WriteOrientationLossless(path, tmp, RotateOrientation(o, turns))
+	})
+}
 
-	switch opts.ResizeMode {
-	case ResizeMaxEdge:
-		if opts.MaxEdge >= 32 && max(w, h) > opts.MaxEdge {
-			scale := float64(opts.MaxEdge) / float64(max(w, h))
-			targetW = max(1, int(math.Round(float64(w)*scale)))
-			targetH = max(1, int(math.Round(float64(h)*scale)))
-		}
-	case ResizePercent:
-		if opts.Percent >= 5 && opts.Percent < 100 {
-			scale := float64(opts.Percent) / 100.0
-			targetW = max(1, int(math.Round(float64(w)*scale)))
-			targetH = max(1, int(math.Round(float64(h)*scale)))
-		}
+// replaceAtomically lets write produce a sibling temp file, validates it, keeps the
+// original permissions, and renames it over path.
+func replaceAtomically(path string, write func(tmp string) error) (int, int, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return 0, 0, err
 	}
-
-	out := src
-	if targetW != w || targetH != h {
-		dst := image.NewRGBA(image.Rect(0, 0, targetW, targetH))
-		draw.CatmullRom.Scale(dst, dst.Bounds(), src, b, draw.Over, nil)
-		out = dst
+	if !info.Mode().IsRegular() {
+		return 0, 0, fmt.Errorf("仅允许编辑普通图片文件")
 	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".picman-img-*"+filepath.Ext(path))
+	if err != nil {
+		return 0, 0, fmt.Errorf("无法在原文件夹写入临时文件：%w", err)
+	}
+	tmpName := tmp.Name()
+	tmp.Close()
+	defer os.Remove(tmpName)
+	if err := write(tmpName); err != nil {
+		return 0, 0, err
+	}
+	w, h, err := darwin.ProbeDimensions(tmpName)
+	if err != nil || w <= 0 || h <= 0 {
+		return 0, 0, fmt.Errorf("写入结果校验失败")
+	}
+	if err := os.Chmod(tmpName, info.Mode().Perm()); err != nil {
+		return 0, 0, err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return 0, 0, err
+	}
+	return w, h, nil
+}
 
+// ProcessFile resizes and/or compresses an image file in place according to BatchOptions.
+// JPEG/HEIC/PNG go through ImageIO natively so EXIF, GPS and the color profile are kept.
+func ProcessFile(path string, opts BatchOptions) (int, int, error) {
+	w, h, err := darwin.ProbeDimensions(path)
+	if err != nil {
+		return 0, 0, fmt.Errorf("读取失败：%w", err)
+	}
+	targetW, targetH := TargetSize(w, h, opts)
 	quality := opts.Quality
 	if quality == 0 {
 		quality = 82
 	}
+	ext := strings.ToLower(filepath.Ext(path))
+	if ext != ".webp" {
+		rw, rh, err := replaceAtomically(path, func(tmp string) error {
+			_, _, err := darwin.TranscodeWithMetadata(path, tmp, ext, max(targetW, targetH), quality)
+			return err
+		})
+		if err != nil {
+			return 0, 0, fmt.Errorf("%s：%w", filepath.Base(path), err)
+		}
+		return rw, rh, nil
+	}
+	src, err := darwin.DecodeFull(path)
+	if err != nil {
+		return 0, 0, err
+	}
+	out := src
+	if targetW != w || targetH != h {
+		dst := image.NewRGBA(image.Rect(0, 0, targetW, targetH))
+		draw.CatmullRom.Scale(dst, dst.Bounds(), src, src.Bounds(), draw.Over, nil)
+		out = dst
+	}
 	if err := saveEncodedAtomically(path, out, quality); err != nil {
-		return 0, 0, fmt.Errorf("save %s: %w", filepath.Base(path), err)
+		return 0, 0, fmt.Errorf("%s：%w", filepath.Base(path), err)
 	}
 	return targetW, targetH, nil
+}
+
+// TargetSize returns the output dimensions for opts applied to a w×h image.
+func TargetSize(w, h int, opts BatchOptions) (int, int) {
+	switch opts.ResizeMode {
+	case ResizeMaxEdge:
+		if opts.MaxEdge >= 32 && max(w, h) > opts.MaxEdge {
+			scale := float64(opts.MaxEdge) / float64(max(w, h))
+			return max(1, int(math.Round(float64(w)*scale))), max(1, int(math.Round(float64(h)*scale)))
+		}
+	case ResizePercent:
+		if opts.Percent >= 5 && opts.Percent < 100 {
+			scale := float64(opts.Percent) / 100.0
+			return max(1, int(math.Round(float64(w)*scale))), max(1, int(math.Round(float64(h)*scale)))
+		}
+	}
+	return w, h
 }

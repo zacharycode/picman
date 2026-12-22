@@ -21,7 +21,7 @@ func (lookup cacheLookup) find(_ string, r *AssetRecord, info os.FileInfo) {
 	}
 	key := protocol.ThumbPackKey(r.RelativePath, r.Kind, info.Size(), r.ModifiedUnix)
 	meta, ok := lookup.pack.Lookup(key)
-	if !ok {
+	if !ok || (r.Width > 0 && r.Height > 0 && !protocol.ThumbMeetsStandard(int(r.Width), int(r.Height), int(meta.Width), int(meta.Height))) {
 		return
 	}
 	r.ThumbnailPath = protocol.PackThumbURI(key)

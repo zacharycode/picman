@@ -69,6 +69,7 @@ var imgIO struct {
 	cgContextSetRGBFill        func(ctx uintptr, r, g, b, a float64)
 	cgContextFillRect          func(ctx uintptr, rect cgRect)
 	cgContextScaleCTM          func(ctx uintptr, sx, sy float64)
+	cgContextSetInterpolation  func(ctx uintptr, quality int32)
 	cgContextTranslateCTM      func(ctx uintptr, tx, ty float64)
 	cgImageGetWidth            func(img uintptr) uintptr
 	cgImageGetHeight           func(img uintptr) uintptr
@@ -176,6 +177,7 @@ func loadImageIO() error {
 		purego.RegisterLibFunc(&imgIO.cgContextSetRGBFill, cgLib, "CGContextSetRGBFillColor")
 		purego.RegisterLibFunc(&imgIO.cgContextFillRect, cgLib, "CGContextFillRect")
 		purego.RegisterLibFunc(&imgIO.cgContextScaleCTM, cgLib, "CGContextScaleCTM")
+		purego.RegisterLibFunc(&imgIO.cgContextSetInterpolation, cgLib, "CGContextSetInterpolationQuality")
 		purego.RegisterLibFunc(&imgIO.cgContextTranslateCTM, cgLib, "CGContextTranslateCTM")
 		purego.RegisterLibFunc(&imgIO.cgImageGetWidth, cgLib, "CGImageGetWidth")
 		purego.RegisterLibFunc(&imgIO.cgImageGetHeight, cgLib, "CGImageGetHeight")
@@ -279,6 +281,9 @@ func probeDimensionsFromSource(src uintptr) (int, int, bool) {
 // ProbeDimensions reads pixel width & height via ImageIO without decoding pixels.
 // Handles EXIF orientation swaps (5-8) and PDF page 1 bounds.
 func ProbeDimensions(path string) (int, int, error) {
+	if strings.EqualFold(filepath.Ext(path), ".jxl") {
+		return probeJXL(path)
+	}
 	if strings.EqualFold(filepath.Ext(path), ".svg") {
 		_, w, h, err := loadSVG(path)
 		return w, h, err
@@ -343,6 +348,11 @@ func decodeThumbnailInternal(path string, maxPixelSize int, wantMeta bool) (*ima
 		maxPixelSize = 512
 	}
 	ext := filepath.Ext(path)
+	if strings.EqualFold(ext, ".jxl") {
+		// libjxl: works on every supported macOS (ImageIO reads JPEG XL only
+		// from macOS 14) and decodes large images multithreaded.
+		return decodeJXLFile(path, maxPixelSize)
+	}
 	if strings.EqualFold(ext, ".svg") {
 		svg, w, h, err := loadSVG(path)
 		if err != nil {
@@ -361,10 +371,25 @@ func decodeThumbnailInternal(path string, maxPixelSize int, wantMeta bool) (*ima
 		return decodePDFPage(url, maxPixelSize)
 	}
 
+	cgImg, origW, origH, err := rasterThumbnailCGImage(url, path, maxPixelSize, wantMeta)
+	if err != nil {
+		return nil, origW, origH, err
+	}
+	defer imgIO.cgImageRelease(cgImg)
+
+	rgba, err := cgImageToRGBA(cgImg)
+	return rgba, origW, origH, err
+}
+
+// rasterThumbnailCGImage decodes a raster image file (not SVG or PDF) into a CGImage
+// whose longest side is at most maxPixelSize, with EXIF orientation applied. The caller
+// releases the result with imgIO.cgImageRelease. With wantMeta it also reports the
+// original pixel size.
+func rasterThumbnailCGImage(url uintptr, path string, maxPixelSize int, wantMeta bool) (uintptr, int, int, error) {
 	// Reuse shared immutable noCacheSrcOpts ({kCGImageSourceShouldCache: false}).
 	src := imgIO.cgImageSourceCreateWithURL(url, imgIO.noCacheSrcOpts)
 	if src == 0 {
-		return nil, 0, 0, fmt.Errorf("CGImageSourceCreateWithURL failed for %s", path)
+		return 0, 0, 0, fmt.Errorf("CGImageSourceCreateWithURL failed for %s", path)
 	}
 	defer imgIO.cfRelease(src)
 
@@ -376,7 +401,7 @@ func decodeThumbnailInternal(path string, maxPixelSize int, wantMeta bool) (*ima
 	maxPx := int32(maxPixelSize)
 	cfMax := imgIO.cfNumberCreate(0, kCFNumberSInt32Type, unsafe.Pointer(&maxPx))
 	if cfMax == 0 {
-		return nil, origW, origH, errors.New("CFNumberCreate failed")
+		return 0, origW, origH, errors.New("CFNumberCreate failed")
 	}
 	defer imgIO.cfRelease(cfMax)
 
@@ -396,7 +421,7 @@ func decodeThumbnailInternal(path string, maxPixelSize int, wantMeta bool) (*ima
 	runtime.KeepAlive(keys)
 	runtime.KeepAlive(vals)
 	if opts == 0 {
-		return nil, origW, origH, errors.New("CFDictionaryCreate failed")
+		return 0, origW, origH, errors.New("CFDictionaryCreate failed")
 	}
 	defer imgIO.cfRelease(opts)
 
@@ -404,13 +429,10 @@ func decodeThumbnailInternal(path string, maxPixelSize int, wantMeta bool) (*ima
 	if cgImg == 0 {
 		cgImg = imgIO.cgImageSourceCreateImageAtIndex(src, 0, 0)
 		if cgImg == 0 {
-			return nil, origW, origH, fmt.Errorf("ImageIO decode failed for %s", path)
+			return 0, origW, origH, fmt.Errorf("ImageIO decode failed for %s", path)
 		}
 	}
-	defer imgIO.cgImageRelease(cgImg)
-
-	rgba, err := cgImageToRGBA(cgImg)
-	return rgba, origW, origH, err
+	return cgImg, origW, origH, nil
 }
 
 func loadSVG(path string) (*ui.SVG, int, int, error) {
@@ -747,6 +769,19 @@ func DecodeImageData(data []byte, maxPixelSize int) (*image.RGBA, error) {
 	if len(data) == 0 {
 		return nil, errors.New("empty image data")
 	}
+	// Picman's own JPEG thumbnails are sRGB and upright: libjpeg-turbo decodes
+	// them several times faster than ImageIO (see jpegturbo_darwin.go).
+	if rgba, err := decodeJPEGFast(data, maxPixelSize); err == nil {
+		return rgba, nil
+	}
+	return DecodeImageDataImageIO(data, maxPixelSize)
+}
+
+// DecodeImageDataImageIO is DecodeImageData without the libjpeg-turbo path.
+func DecodeImageDataImageIO(data []byte, maxPixelSize int) (*image.RGBA, error) {
+	if len(data) == 0 {
+		return nil, errors.New("empty image data")
+	}
 	if err := loadImageIO(); err != nil {
 		return nil, err
 	}
@@ -800,4 +835,41 @@ func DecodeImageData(data []byte, maxPixelSize int) (*image.RGBA, error) {
 	}
 	defer imgIO.cgImageRelease(cgImg)
 	return cgImageToRGBA(cgImg)
+}
+
+// resizeRGBA scales img down so its long edge is maxPx, with CoreGraphics'
+// high-quality interpolation.
+func resizeRGBA(img *image.RGBA, maxPx int) *image.RGBA {
+	if loadImageIO() != nil {
+		return img
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	scale := float64(maxPx) / float64(max(w, h))
+	if scale >= 1 {
+		return img
+	}
+	nw, nh := max(1, int(math.Round(float64(w)*scale))), max(1, int(math.Round(float64(h)*scale)))
+	space := sharedColorSpace()
+	src := imgIO.cgBitmapContextCreate(unsafe.Pointer(&img.Pix[0]), uintptr(w), uintptr(h), 8, uintptr(img.Stride), space, cgPremultipliedLast|cgByteOrder32Big)
+	if src == 0 {
+		return img
+	}
+	defer imgIO.cgContextRelease(src)
+	cgImg := imgIO.cgBitmapContextCreateImage(src)
+	runtime.KeepAlive(img.Pix)
+	if cgImg == 0 {
+		return img
+	}
+	defer imgIO.cgImageRelease(cgImg)
+	out := image.NewRGBA(image.Rect(0, 0, nw, nh))
+	dst := imgIO.cgBitmapContextCreate(unsafe.Pointer(&out.Pix[0]), uintptr(nw), uintptr(nh), 8, uintptr(out.Stride), space, cgPremultipliedLast|cgByteOrder32Big)
+	if dst == 0 {
+		return img
+	}
+	defer imgIO.cgContextRelease(dst)
+	imgIO.cgContextSetInterpolation(dst, 3) // kCGInterpolationHigh
+	imgIO.cgContextDrawImage(dst, cgRect{W: float64(nw), H: float64(nh)}, cgImg)
+	runtime.KeepAlive(out.Pix)
+	return out
 }

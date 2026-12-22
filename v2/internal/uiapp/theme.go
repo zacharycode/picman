@@ -11,24 +11,51 @@ import (
 	"picman/internal/library"
 )
 
-// Crisp, non-blocking micro-motion tokens (85-150ms EaseOut, zero bounce, never delays input or loading).
+// Motion system — calm, restrained, smooth. One vocabulary for the whole app:
+//
+//   - Content is never animated in: thumbnails are decoded ahead of need
+//     (hover prefetch, first-frame wait, scroll prefetch) and simply appear,
+//     as in Photos or Eagle. Motion is for things the user moves — panels,
+//     menus, the lightbox — and never blocks input.
+//   - Opacity fades use easeFade (gentle start and finish); things that move or
+//     scale use easeGlide (responds at once, lands softly). No springs that
+//     bounce, no overshoot, small distances (≤ 16 px), small scales (≥ 0.98).
+//   - Durations: micro 140 ms (hover/press colors), enter 200 ms, exit 140 ms
+//     (leaving is quicker than arriving), stage 260 ms (lightbox open/close),
+//     shift 200 ms (slide, zoom, pan).
+//   - "Reduce motion" turns movement into plain cross-fades or cuts.
 var (
+	easeFade  = ui.CubicBezier(0.4, 0, 0.2, 1)
+	easeGlide = ui.CubicBezier(0.22, 1, 0.36, 1)
+
+	motionMicro = 140 * time.Millisecond
+	motionEnter = 200 * time.Millisecond
+	motionExit  = 140 * time.Millisecond
+	motionStage = 260 * time.Millisecond
+	motionShift = 200 * time.Millisecond
+
+	// scrollGlide is a critically damped spring: programmatic scrolls (keyboard
+	// selection, lightbox stepping) glide and settle without overshoot.
+	scrollGlide = ui.Animation{Spring: ui.SpringOptions{Duration: 380 * time.Millisecond}}
+
 	hoverFade = ui.Animate(&ui.Transition{
-		Animation: ui.Animation{Duration: 85 * time.Millisecond, Ease: ui.EaseOut},
+		Animation: ui.Animation{Duration: motionMicro, Ease: easeFade},
 		Colors:    true,
 	})
 	popIn = s.Of(
 		ui.Animate(&ui.Transition{
-			Animation:    ui.Animation{Duration: 115 * time.Millisecond, Ease: ui.EaseOut},
-			ExitDuration: 75 * time.Millisecond,
+			Animation:    ui.Animation{Duration: motionEnter, Ease: easeGlide},
+			ExitDuration: motionExit,
+			ExitEase:     easeFade,
 		}),
-		s.Enter(s.Opacity(0), s.Scale(0.975)),
-		s.Exit(s.Opacity(0), s.Scale(0.985)),
+		s.Enter(s.Opacity(0), s.Scale(0.98)),
+		s.Exit(s.Opacity(0), s.Scale(0.99)),
 	)
 	backdropFade = s.Of(
 		ui.Animate(&ui.Transition{
-			Animation:    ui.Animation{Duration: 110 * time.Millisecond, Ease: ui.EaseOut},
-			ExitDuration: 80 * time.Millisecond,
+			Animation:    ui.Animation{Duration: motionEnter, Ease: easeFade},
+			ExitDuration: motionExit,
+			ExitEase:     easeFade,
 			Opacity:      true,
 		}),
 		s.Enter(s.Opacity(0)),
@@ -36,16 +63,18 @@ var (
 	)
 	drawerSlide = s.Of(
 		ui.Animate(&ui.Transition{
-			Animation:    ui.Animation{Duration: 145 * time.Millisecond, Ease: ui.EaseOut},
-			ExitDuration: 95 * time.Millisecond,
+			Animation:    ui.Animation{Duration: motionEnter + 20*time.Millisecond, Ease: easeGlide},
+			ExitDuration: motionExit,
+			ExitEase:     easeFade,
 		}),
-		s.Enter(s.Opacity(0), s.Translate(24, 0)),
-		s.Exit(s.Opacity(0), s.Translate(18, 0)),
+		s.Enter(s.Opacity(0), s.Translate(16, 0)),
+		s.Exit(s.Opacity(0), s.Translate(10, 0)),
 	)
 	barFade = s.Of(
 		ui.Animate(&ui.Transition{
-			Animation:    ui.Animation{Duration: 95 * time.Millisecond, Ease: ui.EaseOut},
-			ExitDuration: 70 * time.Millisecond,
+			Animation:    ui.Animation{Duration: motionEnter - 40*time.Millisecond, Ease: easeFade},
+			ExitDuration: motionExit - 20*time.Millisecond,
+			ExitEase:     easeFade,
 			Opacity:      true,
 		}),
 		s.Enter(s.Opacity(0)),
@@ -56,7 +85,11 @@ var (
 const (
 	TopBarHeight      = 44
 	DefaultSidebarW   = 218
-	DefaultInspectorW = 202
+	DefaultInspectorW = 232
+	// MinInspectorW is the narrowest the right info panel may be dragged:
+	// below it the title row, action buttons and metadata rows no longer fit.
+	MinInspectorW = 220
+	MaxInspectorW = 380
 )
 
 // Exact color tokens mirroring original Picman v0.1.97 (src/index.css).

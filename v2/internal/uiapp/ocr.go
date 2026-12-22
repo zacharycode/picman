@@ -71,7 +71,19 @@ func requestOCR(ctx context.Context, endpoint, path, language, key string) (stri
 	}
 	return strings.Join(lines, "\n"), nil
 }
+
+// StartVisionOCRForIndex ALWAYS starts with fast, private, offline Apple Vision first.
+// Cloud OCR (OCR.space) is only invoked on demand for the current image when the user
+// clicks "OCR.space 在线补充" inside the OCR modal as a fallback for inaccurate local results.
 func (a *AppState) StartVisionOCRForIndex(idx int) {
+	a.startOCRForIndex(idx, false)
+}
+
+func (a *AppState) StartCloudOCRForIndex(idx int) {
+	a.startOCRForIndex(idx, true)
+}
+
+func (a *AppState) startOCRForIndex(idx int, useCloud bool) {
 	if a.catalog == nil || idx < 0 || idx >= len(a.catalog.Assets) || a.ctx == nil {
 		return
 	}
@@ -79,6 +91,7 @@ func (a *AppState) StartVisionOCRForIndex(idx int) {
 	a.ocrID = r.ID
 	a.ocrSeq++
 	seq, ctx := a.ocrSeq, a.ctx
+	a.ocrUsingCloud.Set(useCloud)
 	a.ocrRunning.Set(true)
 	a.ocrError.Set("")
 	a.ocrText.Set("")
@@ -89,7 +102,7 @@ func (a *AppState) StartVisionOCRForIndex(idx int) {
 			lang = code
 		}
 	}
-	key, cloud := a.ocrKey.Peek(), a.cloudOCR.Peek()
+	key := a.ocrKey.Peek()
 	req, cancel := context.WithCancel(context.Background())
 	a.ocrCancel = cancel
 	go func() {
@@ -97,7 +110,7 @@ func (a *AppState) StartVisionOCRForIndex(idx int) {
 		start := time.Now()
 		var text string
 		var err error
-		if cloud {
+		if useCloud {
 			text, err = requestOCR(req, "https://api.ocr.space/parse/image", r.SourcePath, lang, key)
 		} else {
 			text, err = darwin.RecognizeText(r.SourcePath)
@@ -108,6 +121,9 @@ func (a *AppState) StartVisionOCRForIndex(idx int) {
 				return
 			}
 			a.ocrElapsedMs = elapsed
+			if err == nil {
+				a.rememberRecognizedText(r, strings.TrimSpace(text))
+			}
 			if err != nil {
 				a.ocrError.Set("识别失败：" + err.Error())
 			} else if strings.TrimSpace(text) == "" {
@@ -134,7 +150,7 @@ func (a *AppState) appendOCR() {
 	}
 	next := strings.TrimSpace(a.catalog.Assets[idx].Note + "\n" + text)
 	if err := a.catalog.SetNote(idx, next); err != nil {
-		a.Toast(err.Error())
+		a.ToastError("写入备注", err)
 		return
 	}
 	if a.noteAssetID == a.ocrID {
@@ -146,31 +162,113 @@ func (a *AppState) appendOCR() {
 	a.Toast("已追加到素材备注")
 }
 func (a *AppState) modalOCR() {
-	a.modalCard(460, func() {
+	tok := a.tokens()
+	a.modalCard(476, func() {
 		line(func() {
 			ui.Text("识别文字").Style(s.FontSize(14), s.FontWeight(s.Weight(600)))
 			ui.Spacer()
 			a.IconBtn("X", "", "关闭识别", nil, a.closeDialog)
 		})
-		if a.cloudOCR.Peek() {
-			hint("OCR.space · " + a.ocrLanguage.Peek())
-		} else {
-			hint("Apple Vision · 本机识别")
-		}
-		ui.Show(a.ocrRunning, func() { line(func() { ui.Spinner(); ui.Text("正在识别文字…").Style(s.FontSize(12)) }) })
+
+		// Local-first Apple Vision + on-demand OCR.space fallback switcher for this single image
+		ui.Row().
+			Style(
+				s.Width(s.Fill),
+				s.Height(30),
+				s.Padding(2),
+				s.Gap(2),
+				s.Align(s.Center),
+				s.Radius(7),
+				s.Background(tok.Surface2),
+				s.BorderWidth(1),
+				s.BorderColor(tok.Border),
+			).
+			Children(func() {
+				seg := func(label string, cloud bool) {
+					isActive := func() bool { return a.ocrUsingCloud.Get() == cloud }
+					ui.Box().
+						Label(label).
+						Style(s.Width(0), s.Grow(1), s.Height(24), s.Radius(5), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), hoverFade).
+						Style(s.Background(func() s.Color {
+							if isActive() {
+								return tok.Surface
+							}
+							return s.Color{}
+						}), s.Shadow(func() s.BoxShadow {
+							if isActive() {
+								return s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(0, 0, 0, 0.10)}
+							}
+							return s.BoxShadow{}
+						})).
+						OnClick(func() {
+							if a.catalog == nil || a.ocrRunning.Peek() {
+								return
+							}
+							idx := a.catalog.FindIndexByID(a.ocrID)
+							if idx < 0 {
+								return
+							}
+							a.startOCRForIndex(idx, cloud)
+						}).
+						Children(func() {
+							ui.Text(label).Style(s.FontSize(11.5), s.FontWeight(func() s.Weight {
+								if isActive() {
+									return s.Weight(500)
+								}
+								return s.Weight(400)
+							}), s.TextColor(func() s.Color {
+								if isActive() {
+									return tok.TextStrong
+								}
+								return tok.Text2
+							}))
+						})
+				}
+				seg("Apple Vision 本机", false)
+				seg("OCR.space 在线补充", true)
+			})
+
+		ui.Show(a.ocrRunning, func() {
+			line(func() {
+				ui.Spinner()
+				ui.Text(func() string {
+					if a.ocrUsingCloud.Get() {
+						return "正在通过 OCR.space 在线补充识别…"
+					}
+					return "正在通过 Apple Vision 本机识别…"
+				}).Style(s.FontSize(12), s.TextColor(tok.Text2))
+			})
+		})
 		ui.Show(func() bool { return !a.ocrRunning.Get() }, func() {
-			if msg := a.ocrError.Peek(); msg != "" {
-				hint(msg)
-			} else {
-				hint(fmt.Sprintf("识别耗时 %d ms", a.ocrElapsedMs))
-			}
-			ui.TextArea(a.ocrText).Label("识别结果").Style(s.Width(s.Fill), s.Height(195), s.FontSize(13))
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Text(func() string {
+					if msg := a.ocrError.Get(); msg != "" {
+						return msg
+					}
+					if a.ocrUsingCloud.Get() {
+						return fmt.Sprintf("OCR.space (%s) · 耗时 %d ms", a.ocrLanguage.Get(), a.ocrElapsedMs)
+					}
+					return fmt.Sprintf("Apple Vision 本机 · 耗时 %d ms", a.ocrElapsedMs)
+				}).Style(s.FontSize(11.5), s.TextColor(tok.Muted), s.Grow(1), s.SingleLine(true))
+
+				ui.Show(func() bool {
+					return a.ocrUsingCloud.Get() && strings.TrimSpace(a.ocrKey.Get()) == ""
+				}, func() {
+					ui.Text("前往配置 Key").
+						Style(s.FontSize(11.5), s.TextColor(tok.Accent), s.Cursor(s.CursorPointer), s.NoShrink(true)).
+						OnClick(func() {
+							a.settingsTab.Set("about")
+							a.OpenSettings()
+						})
+				})
+			})
+			ui.TextArea(a.ocrText).Label("识别结果").Style(s.Width(s.Fill), s.Height(190), s.FontSize(13))
 		})
 		disabled := func() bool { return a.ocrRunning.Get() || strings.TrimSpace(a.ocrText.Get()) == "" }
 		line(func() {
 			a.action("重试", "RefreshCw", func() {
 				if a.catalog != nil {
-					a.StartVisionOCRForIndex(a.catalog.FindIndexByID(a.ocrID))
+					a.startOCRForIndex(a.catalog.FindIndexByID(a.ocrID), a.ocrUsingCloud.Peek())
 				}
 			}).Disabled(a.ocrRunning)
 			ui.Spacer()

@@ -21,6 +21,13 @@ type TrashItem struct {
 	SizeKB               uint64        `json:"sizeKb"`
 	DeletedAt            string        `json:"deletedAt"`
 	Metadata             AssetMetadata `json:"metadata"`
+	// ReplacedBy is set when the file was replaced by a compressed copy: the
+	// copy's library-relative path. Undoing the compression swaps them back.
+	ReplacedBy string `json:"replacedBy,omitempty"`
+	// Width and Height of the original, kept with ReplacedBy so an undo
+	// restores the asset without probing it again.
+	Width  uint32 `json:"width,omitempty"`
+	Height uint32 `json:"height,omitempty"`
 }
 
 func TrashDir(root string) string {

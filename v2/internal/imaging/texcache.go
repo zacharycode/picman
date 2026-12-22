@@ -2,8 +2,11 @@ package imaging
 
 import (
 	"container/list"
+	"errors"
 	"image"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -22,9 +25,14 @@ type texEntry struct {
 	bytes      int64
 	loadedAt   time.Time
 	releasedPx bool
-	lruElem    *list.Element
-	lruGen     uint64
-	lastUsed   atomic.Uint64
+	// reqPx is the long edge this texture was decoded for; exhausted is set when
+	// the decoder returned less than asked (the thumbnail itself is that small),
+	// so asking for a sharper copy would be pointless.
+	reqPx     int
+	exhausted bool
+	lruElem   *list.Element
+	lruGen    uint64
+	lastUsed  atomic.Uint64
 }
 
 type decodeJob struct {
@@ -36,6 +44,7 @@ type decodeJob struct {
 	needMeta  bool
 	prefetch  bool
 	frameGen  uint64
+	at        time.Time // when it was queued
 }
 
 // DecodedMeta carries asynchronously discovered dimensions, ThumbHash & OKLab palette back to the catalog.
@@ -52,6 +61,12 @@ type DecodedMeta struct {
 // Keeps RAM low while avoiding LRU thrashing during 120Hz scrolling.
 func RecommendedTextureBudget() int64 {
 	memGB := darwin.SystemMemoryBytes() / (1024 * 1024 * 1024)
+	// Textures are decoded at on-screen pixel size. Measured on a 1,500-image
+	// library (1440x900 @2x): the on-screen working set peaks at ~17-27 MB, so
+	// these caps hold 3-5 screens of tiles for instant scroll-back; re-decoding
+	// a 720 px HEIC thumbnail beyond that costs a few ms off the main thread. Each texture
+	// also keeps one CPU copy (mygo cannot re-create pixels from HEIC data), so
+	// real memory is about twice the cap.
 	switch {
 	case memGB >= 24:
 		return 128 * 1024 * 1024
@@ -181,6 +196,25 @@ func (tc *TextureCache) Invalidate(key string) {
 	tc.mu.Unlock()
 }
 
+const (
+	visibleJobTTL  = 250 * time.Millisecond
+	prefetchJobTTL = 2 * time.Second
+)
+
+// SourceImproved tells the cache that a sharper source now exists for key (a
+// thumbnail was regenerated at a higher standard). The current texture keeps
+// drawing, but the next Get that needs more pixels re-decodes instead of
+// treating the old, smaller texture as the best available.
+func (tc *TextureCache) SourceImproved(key string) {
+	tc.mu.Lock()
+	if ent, ok := tc.entries[key]; ok && ent.exhausted {
+		ent.exhausted = false
+		ent.reqPx = max(ent.width, ent.height)
+	}
+	delete(tc.failed, key)
+	tc.mu.Unlock()
+}
+
 // GetFast checks whether a bitmap is already decoded and resident in cache without enqueuing work.
 func (tc *TextureCache) GetFast(key string) (*ui.Bitmap, time.Time, bool) {
 	gen := tc.currentGen.Load()
@@ -203,29 +237,37 @@ func (tc *TextureCache) Get(key, sourcePath, thumbPath string, maxPx int, needMe
 
 	// Fast read-only path: zero exclusive lock contention during 120Hz scrolling!
 	tc.mu.RLock()
+	var (
+		have    *ui.Bitmap
+		haveAt  time.Time
+		upgrade bool
+	)
 	if ent, ok := tc.entries[key]; ok {
 		ent.lastUsed.Store(gen)
-		bmp := ent.bitmap
-		loaded := ent.loadedAt
-		tc.mu.RUnlock()
-		return bmp, loaded, true
-	}
-	if tc.closed || tc.pending[key] != 0 || tc.failed[key] {
+		have, haveAt = ent.bitmap, ent.loadedAt
+		upgrade = needsUpgrade(ent, maxPx) && tc.pending[key] == 0 && !tc.failed[key] && !tc.closed
+		if !upgrade {
+			tc.mu.RUnlock()
+			return have, haveAt, true
+		}
+	} else if tc.closed || tc.pending[key] != 0 || tc.failed[key] {
 		tc.mu.RUnlock()
 		return nil, time.Time{}, false
 	}
 	tc.mu.RUnlock()
 
-	// Slow miss path: acquire write lock and enqueue high-priority visible job.
+	// Slow path: enqueue a high-priority visible job — a first decode on a miss, or a
+	// sharper re-decode when the tile grew (density slider, wider inspector, Retina
+	// move). The current texture keeps being drawn until the sharper one lands.
 	tc.mu.Lock()
 	if ent, ok := tc.entries[key]; ok {
 		ent.lastUsed.Store(gen)
-		bmp := ent.bitmap
-		loaded := ent.loadedAt
-		tc.mu.Unlock()
-		return bmp, loaded, true
-	}
-	if tc.closed || tc.pending[key] != 0 || tc.failed[key] {
+		have, haveAt = ent.bitmap, ent.loadedAt
+		if !needsUpgrade(ent, maxPx) || tc.pending[key] != 0 || tc.failed[key] || tc.closed {
+			tc.mu.Unlock()
+			return have, haveAt, true
+		}
+	} else if tc.closed || tc.pending[key] != 0 || tc.failed[key] {
 		tc.mu.Unlock()
 		return nil, time.Time{}, false
 	}
@@ -248,12 +290,20 @@ func (tc *TextureCache) Get(key, sourcePath, thumbPath string, maxPx int, needMe
 		path:      sourcePath,
 		thumbPath: thumbPath,
 		maxPx:     maxPx,
-		needMeta:  needMeta,
+		needMeta:  needMeta && have == nil,
 		frameGen:  gen,
+		at:        time.Now(),
 	})
 	tc.cond.Signal()
 	tc.mu.Unlock()
-	return nil, time.Time{}, false
+	return have, haveAt, have != nil
+}
+
+// needsUpgrade reports whether a cached texture is clearly softer than a tile
+// now asking for maxPx. The 1.25x hysteresis keeps small layout jitter from
+// re-decoding, and an exhausted texture is already as sharp as its source.
+func needsUpgrade(ent *texEntry, maxPx int) bool {
+	return !ent.exhausted && ent.reqPx > 0 && float64(maxPx) > float64(ent.reqPx)*1.25
 }
 
 // Prefetch enqueues a low-priority decode job for tiles just outside the viewport in the scroll direction.
@@ -273,7 +323,7 @@ func (tc *TextureCache) Prefetch(key, sourcePath, thumbPath string, maxPx int, n
 		tc.mu.Unlock()
 		return
 	}
-	const maxPrefetch = 48
+	const maxPrefetch = 144 // ~2.5 screens ahead/behind plus a hovered place
 	if len(tc.prefetchStack) >= maxPrefetch {
 		drop := tc.prefetchStack[0]
 		if tc.pending[drop.key] == drop.request {
@@ -293,6 +343,7 @@ func (tc *TextureCache) Prefetch(key, sourcePath, thumbPath string, maxPx int, n
 		needMeta:  needMeta,
 		prefetch:  true,
 		frameGen:  gen,
+		at:        time.Now(),
 	})
 	tc.cond.Signal()
 	tc.mu.Unlock()
@@ -341,13 +392,19 @@ func (tc *TextureCache) popJob() (decodeJob, bool) {
 			continue
 		}
 
-		// Drop stale jobs from scrolled-past frames before wasting Media Engine decode cycles.
-		curGen := tc.currentGen.Load()
-		staleDelta := uint64(3)
-		if job.prefetch {
-			staleDelta = 6
+		// Drop jobs that went stale before a decoder got to them. A visible tile
+		// asks again every frame it stays on screen, so its job only expires once
+		// it has waited visibleJobTTL across several frames (the tile scrolled
+		// away). Prefetch jobs (scroll-ahead, hovered place) live prefetchJobTTL:
+		// counting frames here would throw them away in ~50 ms at 120 Hz, long
+		// before a busy queue reaches them.
+		age := time.Since(job.at)
+		stale := age > prefetchJobTTL
+		if !job.prefetch {
+			curGen := tc.currentGen.Load()
+			stale = age > visibleJobTTL && job.frameGen > 0 && job.frameGen+3 < curGen
 		}
-		if curGen > staleDelta && job.frameGen > 0 && job.frameGen+staleDelta < curGen {
+		if stale {
 			delete(tc.pending, job.key)
 			tc.droppedCt.Add(1)
 			continue
@@ -398,9 +455,10 @@ func (tc *TextureCache) worker() {
 				root := tc.libraryRoot
 				tc.mu.RUnlock()
 				if root != "" {
-					if blob, _, ok := protocol.OpenThumbPack(root).Read(packKey); ok {
+					if blob, _, ok := protocol.OpenThumbPack(root).Read(packKey); ok && !protocol.IsThumbOriginalMarker(blob) {
 						rgba, err = darwin.DecodeImageData(blob, job.maxPx)
-					}
+					} // the marker means "show the original": decoded below
+
 				}
 			} else {
 				// Direct disk thumbnail fallback
@@ -409,10 +467,18 @@ func (tc *TextureCache) worker() {
 		}
 		if err != nil || rgba == nil {
 			decodedSrc = true
-			if job.needMeta {
-				rgba, origW, origH, err = darwin.DecodeThumbnailWithMeta(job.path, job.maxPx)
-			} else {
-				rgba, err = darwin.DecodeThumbnail(job.path, job.maxPx)
+			rgba, err = nil, errFastSkipped
+			if !job.needMeta && isJPEGPath(job.path) {
+				// Small originals shown directly: libjpeg-turbo when the file
+				// needs no colour management or rotation.
+				rgba, err = darwin.DecodeJPEGFileFast(job.path, job.maxPx)
+			}
+			if err != nil || rgba == nil {
+				if job.needMeta {
+					rgba, origW, origH, err = darwin.DecodeThumbnailWithMeta(job.path, job.maxPx)
+				} else {
+					rgba, err = darwin.DecodeThumbnail(job.path, job.maxPx)
+				}
 			}
 		}
 		if err != nil || rgba == nil {
@@ -457,18 +523,22 @@ func (tc *TextureCache) worker() {
 			continue
 		}
 		delete(tc.pending, job.key)
+		loadedAt := time.Now()
 		if old, exists := tc.entries[job.key]; exists {
 			tc.lru.Remove(old.lruElem)
 			tc.usedBytes -= old.bytes
+			loadedAt = old.loadedAt // a sharper re-decode keeps its original stamp
 		}
 		ent := &texEntry{
-			key:      job.key,
-			bitmap:   bmp,
-			width:    b.Dx(),
-			height:   b.Dy(),
-			bytes:    bytes,
-			loadedAt: time.Now(),
-			lruGen:   curGen,
+			key:       job.key,
+			bitmap:    bmp,
+			width:     b.Dx(),
+			height:    b.Dy(),
+			bytes:     bytes,
+			loadedAt:  loadedAt,
+			lruGen:    curGen,
+			reqPx:     job.maxPx,
+			exhausted: max(b.Dx(), b.Dy()) < job.maxPx*9/10,
 		}
 		ent.lastUsed.Store(curGen)
 		ent.lruElem = tc.lru.PushFront(ent)
@@ -504,4 +574,14 @@ func (tc *TextureCache) evictToLocked(limit int64) {
 		delete(tc.entries, ent.key)
 		tc.usedBytes -= ent.bytes
 	}
+}
+
+var errFastSkipped = errors.New("fast decode skipped")
+
+func isJPEGPath(p string) bool {
+	switch strings.ToLower(filepath.Ext(p)) {
+	case ".jpg", ".jpeg", ".jpe", ".jfif":
+		return true
+	}
+	return false
 }

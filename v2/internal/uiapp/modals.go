@@ -38,6 +38,16 @@ func (a *AppState) renderModals() {
 
 				ui.Dynamic(func() {
 					switch a.activeModal.Get() {
+					case ModalJobReport:
+						a.renderJobReport()
+					case ModalSmartFolder:
+						a.renderSmartFolderModal()
+					case ModalExport:
+						a.renderExportModal()
+					case ModalCompress:
+						a.renderCompressModal()
+					case ModalCompressReport:
+						a.renderCompressReport()
 					case ModalEmpty:
 						a.modalCard(380, func() {
 							ui.Text("清空回收站？").Style(s.FontSize(14), s.FontWeight(s.Bold))
@@ -68,7 +78,7 @@ func (a *AppState) renderModals() {
 						a.modalSimpleInput("重命名素材", "输入新文件名（留空扩展名保留原扩展名）", func(val string) {
 							if _, idx := a.PrimaryAsset(); idx >= 0 && a.catalog != nil {
 								if err := a.catalog.RenameAsset(idx, val); err != nil {
-									a.Toast("重命名失败：" + err.Error())
+									a.ToastError("重命名", err)
 									return
 								}
 								a.RecomputeFilter()
@@ -90,7 +100,7 @@ func (a *AppState) renderModals() {
 								return
 							}
 							if created, err := a.catalog.CreateFolder(a.activeFolder.Peek(), val); err != nil {
-								a.Toast("创建失败：" + err.Error())
+								a.ToastError("创建", err)
 							} else {
 								a.activeFolder.Set(created)
 								a.libraryRev.Update(func(v uint64) uint64 { return v + 1 })
@@ -103,7 +113,7 @@ func (a *AppState) renderModals() {
 								return
 							}
 							if renamed, err := a.catalog.RenameFolder(a.activeFolder.Peek(), val); err != nil {
-								a.Toast("重命名失败：" + err.Error())
+								a.ToastError("重命名", err)
 							} else {
 								a.activeFolder.Set(renamed)
 								a.RecomputeFilter()
@@ -235,7 +245,7 @@ func (a *AppState) modalBatch() {
 	tok := a.tokens()
 	ui.Column().Label("批处理面板").Style(s.Width(420), s.Radius(10), s.Background(a.panelColor), s.Shadow(s.BoxShadow{Y: 12, Blur: 36, Color: s.RGBA(0, 0, 0, .32)})).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Height(54), s.Padding(0, 16), s.Align(s.Center)).Children(func() {
-			ui.Text("批量调整与压缩").Style(s.FontSize(14), s.FontWeight(s.Weight(600)))
+			ui.Text("调整尺寸与格式").Style(s.FontSize(14), s.FontWeight(s.Weight(600)))
 			ui.Spacer()
 			a.IconBtn("X", "", "关闭批处理", nil, a.closeDialog).Disabled(a.batchRunning)
 		})

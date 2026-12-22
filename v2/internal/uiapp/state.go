@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -34,8 +35,11 @@ type NavSection string
 const (
 	NavLibrary   NavSection = "library"
 	NavFavorites NavSection = "favorites"
+	NavUntagged  NavSection = "untagged"
 	NavPending   NavSection = "pending"
 	NavTrash     NavSection = "trash"
+	// NavDuplicates lists groups of identical or visually similar images.
+	NavDuplicates NavSection = "duplicates"
 )
 
 type ThumbFilterState string
@@ -49,15 +53,20 @@ const (
 type ActiveModal string
 
 const (
-	ModalNone      ActiveModal = ""
-	ModalSettings  ActiveModal = "settings"
-	ModalBatch     ActiveModal = "batch"
-	ModalMove      ActiveModal = "move"
-	ModalRename    ActiveModal = "rename"
-	ModalNewFolder ActiveModal = "new_folder"
-	ModalRenameDir ActiveModal = "rename_folder"
-	ModalCollect   ActiveModal = "collect"
-	ModalOCR       ActiveModal = "ocr"
+	ModalNone           ActiveModal = ""
+	ModalSettings       ActiveModal = "settings"
+	ModalBatch          ActiveModal = "batch"
+	ModalMove           ActiveModal = "move"
+	ModalRename         ActiveModal = "rename"
+	ModalNewFolder      ActiveModal = "new_folder"
+	ModalRenameDir      ActiveModal = "rename_folder"
+	ModalCollect        ActiveModal = "collect"
+	ModalOCR            ActiveModal = "ocr"
+	ModalJobReport      ActiveModal = "job_report"
+	ModalSmartFolder    ActiveModal = "smart_folder"
+	ModalExport         ActiveModal = "export"
+	ModalCompress       ActiveModal = "compress"
+	ModalCompressReport ActiveModal = "compress_report"
 )
 
 type CollectDraft struct {
@@ -70,6 +79,9 @@ type CollectDraft struct {
 
 type AppState struct {
 	workspaceState
+	textIndexState
+	bridgeState
+	recorderState
 	ctx    *ui.Context
 	window *mygo.Window
 
@@ -98,12 +110,33 @@ type AppState struct {
 	texRev       *ui.Signal[uint64]
 	trashRev     *ui.Signal[uint64]
 
-	navSection    *ui.Signal[NavSection]
-	activeFolder  *ui.Signal[string]
-	activeTag     *ui.Signal[string]
-	activeKind    *ui.Signal[protocol.AssetKind]
-	thumbFilter   *ui.Signal[ThumbFilterState]
+	navSection     *ui.Signal[NavSection]
+	activeFolder   *ui.Signal[string]
+	activeTag      *ui.Signal[string]
+	activeKind     *ui.Signal[protocol.AssetKind]
+	thumbFilter    *ui.Signal[ThumbFilterState]
 	searchQuery    *ui.Signal[string]
+	minRating      *ui.Signal[int]
+	smartFolders   []protocol.SmartFolder
+	smartRev       *ui.Signal[int]
+	smartEditID    string
+	hoverSeq       int // sidebar hover-prefetch generation
+	exportFormat   *ui.Signal[string]
+	exportResize   *ui.Signal[bool]
+	exportMaxEdge  *ui.Signal[float64]
+	exportQuality  *ui.Signal[float64]
+	lastExportDir  string
+	compress       *compressState
+	dupGroups      []imaging.DupGroup
+	dupCatalog     *library.Catalog
+	dupEpoch       uint64
+	dupMissing     int
+	dupRunning     *ui.Signal[bool]
+	dupRev         *ui.Signal[int]
+	dupCancel      atomic.Bool
+	searchCancel   func()
+	sortOrder      []int
+	sortOrderCat   *library.Catalog
 	folderSearch   *ui.Signal[string]
 	colorIndex     *ui.Signal[int] // -1 = none, 0..len(ColorWall)-1
 	colorMinShare  *ui.Signal[float64]
@@ -126,6 +159,9 @@ type AppState struct {
 	emojiOpen        *ui.Signal[bool]
 	activeModal      *ui.Signal[ActiveModal]
 	settingsTab      *ui.Signal[string] // "general" | "library" | "about"
+	paletteOpen      *ui.Signal[bool]
+	paletteQuery     *ui.Signal[string]
+	paletteIdx       *ui.Signal[int]
 	searchInputEl    ui.Element
 
 	// Selection & visible slice
@@ -153,10 +189,16 @@ type AppState struct {
 	batchPercent *ui.Signal[float64]
 	batchQuality *ui.Signal[float64]
 	batchRunning *ui.Signal[bool]
-	tagDraft     *ui.Signal[string]
-	noteDraft    *ui.Signal[string]
-	noteAssetID  string
-	statusMsg    *ui.Signal[string]
+	jobProgress  *ui.Signal[string]
+	jobCancel    atomic.Bool
+	// Last rotate/batch report, shown by ModalJobReport.
+	jobReportTitle string
+	jobReportDone  int
+	jobFailures    []jobFailure
+	tagDraft       *ui.Signal[string]
+	noteDraft      *ui.Signal[string]
+	noteAssetID    string
+	statusMsg      *ui.Signal[string]
 }
 
 func NewAppState(initialLibrary string) *AppState {
@@ -184,6 +226,8 @@ func NewAppState(initialLibrary string) *AppState {
 		sf = library.SortSize
 	case "type":
 		sf = library.SortType
+	case "rating":
+		sf = library.SortRating
 	}
 
 	thumbSz := prefs.ThumbSize
@@ -210,6 +254,15 @@ func NewAppState(initialLibrary string) *AppState {
 		activeKind:       ui.NewSignal(protocol.AssetKind("")),
 		thumbFilter:      ui.NewSignal(ThumbFilterAll),
 		searchQuery:      ui.NewSignal(""),
+		minRating:        ui.NewSignal(0),
+		smartRev:         ui.NewSignal(0),
+		exportFormat:     ui.NewSignal("原格式"),
+		compress:         newCompressState(),
+		dupRunning:       ui.NewSignal(false),
+		dupRev:           ui.NewSignal(0),
+		exportResize:     ui.NewSignal(false),
+		exportMaxEdge:    ui.NewSignal(2048.0),
+		exportQuality:    ui.NewSignal(85.0),
 		folderSearch:     ui.NewSignal(""),
 		colorIndex:       ui.NewSignal(-1),
 		colorMinShare:    ui.NewSignal(0.15),
@@ -229,6 +282,9 @@ func NewAppState(initialLibrary string) *AppState {
 		emojiOpen:        ui.NewSignal(false),
 		activeModal:      ui.NewSignal(ModalNone),
 		settingsTab:      ui.NewSignal("general"),
+		paletteOpen:      ui.NewSignal(false),
+		paletteQuery:     ui.NewSignal(""),
+		paletteIdx:       ui.NewSignal(0),
 		selectedSet:      make(map[int]bool, 32),
 		primaryVis:       ui.NewSignal(-1),
 		filterMs:         ui.NewSignal(0.0),
@@ -243,12 +299,15 @@ func NewAppState(initialLibrary string) *AppState {
 		batchPercent:     ui.NewSignal(50.0),
 		batchQuality:     ui.NewSignal(80.0),
 		batchRunning:     ui.NewSignal(false),
+		jobProgress:      ui.NewSignal(""),
 		tagDraft:         ui.NewSignal(""),
 		noteDraft:        ui.NewSignal(""),
 		statusMsg:        ui.NewSignal(""),
 	}
 
 	a.initWorkspace(prefErr)
+	a.initTextIndex()
+	a.initRecorder()
 	a.thumbHashes = imaging.NewThumbHashCache()
 	a.texCache = imaging.NewTextureCache(0, func(metas []*imaging.DecodedMeta) {
 		if a.ctx == nil {
@@ -323,7 +382,7 @@ func (a *AppState) StartInReadyApp() {
 	}
 	if a.settingsPath != "" {
 		if err := a.openSample(); err != nil {
-			a.Toast("无法载入示例库：" + err.Error())
+			a.ToastError("载入示例库", err)
 		}
 	}
 }
@@ -332,6 +391,7 @@ func (a *AppState) AttachWindow(w *mygo.Window) {
 }
 
 func (a *AppState) Close() {
+	a.closeTextIndex()
 	if a.ocrCancel != nil {
 		a.ocrCancel()
 	}
@@ -405,6 +465,8 @@ func (a *AppState) ScheduleSavePrefs() {
 		a.prefs.SortField = "size"
 	case library.SortType:
 		a.prefs.SortField = "type"
+	case library.SortRating:
+		a.prefs.SortField = "rating"
 	default:
 		a.prefs.SortField = "name"
 	}
@@ -473,7 +535,7 @@ func (a *AppState) OpenLibrarySync(root string) {
 		usedSnapshot = false
 		scanned, err := library.ScanDirectory(abs)
 		if err != nil {
-			a.Toast("无法打开资源库：" + err.Error())
+			a.ToastError("打开资源库", err)
 			return
 		}
 		cat = scanned
@@ -481,8 +543,11 @@ func (a *AppState) OpenLibrarySync(root string) {
 			a.saveCatalog(cat)
 		}
 	}
-	if settings, err := protocol.ReadLibrarySettings(abs); err == nil && len(settings.FolderOrder) > 0 {
-		cat.ApplyFolderOrder(settings.FolderOrder)
+	if settings, err := protocol.ReadLibrarySettings(abs); err == nil {
+		cat.ApplyPinnedFolders(settings.PinnedFolders)
+		if len(settings.FolderOrder) > 0 {
+			cat.ApplyFolderOrder(settings.FolderOrder)
+		}
 	}
 	if a.watchCancel != nil {
 		a.watchCancel()
@@ -509,6 +574,8 @@ func (a *AppState) OpenLibrarySync(root string) {
 	a.activeFolder.Set(folder)
 	a.activeTag.Set(tag)
 	a.navSection.Set(NavLibrary)
+	a.minRating.Set(0)
+	a.loadSmartFolders()
 	a.refreshTrash()
 	a.RecomputeFilter()
 	if a.isSample() {
@@ -520,14 +587,14 @@ func (a *AppState) OpenLibrarySync(root string) {
 
 	// If restored from snapshot, reconcile against real files in background
 	if usedSnapshot && a.ctx != nil {
-		go func(targetRoot string, mySeq uint64) {
+		go func(targetRoot string, mySeq, epoch uint64) {
 			fresh, err := library.ScanDirectory(targetRoot)
 			if err != nil {
 				return
 			}
 			// Preserve discovered thumbnails & palettes from snapshot where still valid
-			a.mergeAndApplyFreshScan(fresh, mySeq)
-		}(abs, seq)
+			a.mergeAndApplyFreshScan(fresh, mySeq, epoch)
+		}(abs, seq, a.saveSeq)
 	}
 
 	// Start native FSEvents watcher only once mygo.App.Run() is active
@@ -549,24 +616,21 @@ func (a *AppState) startWatcherForCurrent() {
 	abs := a.catalog.Root
 	watchCtx, cancel := context.WithCancel(context.Background())
 	a.watchCancel = cancel
-	stop, err := library.StartWatcher(watchCtx, abs, func(kind library.WatchChangeKind) {
+	stop, err := library.StartWatcher(watchCtx, abs, func(ch library.WatchChange) {
 		if a.ctx == nil || watchCtx.Err() != nil {
 			return
 		}
-		if kind == library.WatchSettingsOnly {
-			a.ctx.Post(func() {
-				if a.catalog == nil || a.catalog.Root != abs {
-					return
-				}
-				if settings, err := protocol.ReadLibrarySettings(abs); err == nil {
-					a.catalog.ApplyFolderOrder(settings.FolderOrder)
-					a.libraryRev.Update(func(v uint64) uint64 { return v + 1 })
-				}
-			})
-			return
-		}
 		a.ctx.Post(func() {
-			if a.catalog != nil && a.catalog.Root == abs {
+			if a.catalog == nil || a.catalog.Root != abs {
+				return
+			}
+			if ch.Settings {
+				a.reloadLibrarySettings()
+			}
+			switch ch.Kind {
+			case library.WatchAssetsChanged:
+				a.reconcileFolders(ch.Folders)
+			case library.WatchEverything:
 				a.RescanCurrentLibrary()
 			}
 		})
@@ -580,7 +644,62 @@ func (a *AppState) startWatcherForCurrent() {
 	}
 }
 
-func (a *AppState) mergeAndApplyFreshScan(fresh *library.Catalog, expectedSeq uint64) {
+func (a *AppState) reloadLibrarySettings() {
+	settings, err := protocol.ReadLibrarySettings(a.catalog.Root)
+	if err != nil {
+		return
+	}
+	a.catalog.ApplyPinnedFolders(settings.PinnedFolders)
+	a.catalog.ApplyFolderOrder(settings.FolderOrder)
+	a.smartFolders = settings.SmartFolders
+	a.smartRev.Update(func(v int) int { return v + 1 })
+	a.libraryRev.Update(func(v uint64) uint64 { return v + 1 })
+}
+
+// reconcileFolders lists only the directories the watcher hinted at, off the UI
+// thread, and applies the difference. Picman's own writes produce no difference,
+// so editing tags or favorites no longer triggers any rescan work.
+func (a *AppState) reconcileFolders(folders []string) {
+	if a.catalog == nil || len(folders) == 0 || a.ctx == nil {
+		return
+	}
+	root := a.catalog.Root
+	known := a.catalog.KnownFolders()
+	seq := a.scanSeq
+	go func() {
+		fs := library.ScanFolders(root, folders, known)
+		a.ctx.Post(func() {
+			if seq != a.scanSeq || a.catalog == nil || a.catalog.Root != root || a.batchRunning.Peek() {
+				return
+			}
+			changed, contentChanged := a.catalog.ApplyFolderScan(fs)
+			if !changed {
+				return
+			}
+			for _, id := range contentChanged {
+				a.texCache.Invalidate(id)
+				delete(a.failures, id)
+			}
+			if len(contentChanged) > 0 {
+				a.lightbox.ClearCache()
+			}
+			a.invalidateSortCache()
+			a.RecomputeFilter()
+			a.libraryRev.Update(func(v uint64) uint64 { return v + 1 })
+			a.refreshTrash()
+			a.saveCatalog(a.catalog)
+			a.afterScan()
+		})
+	}()
+}
+
+// mergeAndApplyFreshScan applies a full background scan. Unchanged content is a no-op.
+// Otherwise thumbnails, sizes and palettes are carried over off the UI thread, and the
+// result is applied only if the catalog was not edited meanwhile (else it rescans).
+// mergeAndApplyFreshScan replaces the catalog with a scan taken from disk. editEpoch is
+// a.saveSeq when the scan started: if anything was saved since (a tag added while the
+// scan ran, say), the scan predates that edit and is redone rather than applied.
+func (a *AppState) mergeAndApplyFreshScan(fresh *library.Catalog, expectedSeq, editEpoch uint64) {
 	if a.ctx == nil {
 		return
 	}
@@ -595,53 +714,56 @@ func (a *AppState) mergeAndApplyFreshScan(fresh *library.Catalog, expectedSeq ui
 			a.indexBusy.Set(false)
 			return
 		}
-		if a.catalog != nil && a.catalog.Root == fresh.Root {
-			oldByID := make(map[string]*library.AssetRecord, len(a.catalog.Assets))
-			for i := range a.catalog.Assets {
-				oldByID[a.catalog.Assets[i].ID] = &a.catalog.Assets[i]
-			}
-			for i := range fresh.Assets {
-				if old, ok := oldByID[fresh.Assets[i].ID]; ok && old.ModifiedNS == fresh.Assets[i].ModifiedNS && old.Bytes == fresh.Assets[i].Bytes {
-					fresh.Assets[i].Width = old.Width
-					fresh.Assets[i].Height = old.Height
-					if !fresh.Assets[i].ThumbnailReady && old.ThumbnailReady {
-						if packKey, isPack := protocol.ParsePackThumbURI(old.ThumbnailPath); isPack {
-							if protocol.OpenThumbPack(fresh.Root).Has(packKey) {
-								fresh.Assets[i].ThumbWidth = old.ThumbWidth
-								fresh.Assets[i].ThumbHeight = old.ThumbHeight
-								fresh.Assets[i].ThumbSizeKB = old.ThumbSizeKB
-								fresh.Assets[i].ThumbnailReady = old.ThumbnailReady
-								fresh.Assets[i].ThumbnailPath = old.ThumbnailPath
-							}
-						} else if _, e := os.Stat(old.ThumbnailPath); e == nil {
-							fresh.Assets[i].ThumbWidth = old.ThumbWidth
-							fresh.Assets[i].ThumbHeight = old.ThumbHeight
-							fresh.Assets[i].ThumbSizeKB = old.ThumbSizeKB
-							fresh.Assets[i].ThumbnailReady = old.ThumbnailReady
-							fresh.Assets[i].ThumbnailPath = old.ThumbnailPath
-						}
-					}
-					if fresh.Assets[i].ThumbHash == "" {
-						fresh.Assets[i].ThumbHash = old.ThumbHash
-					}
-					fresh.Assets[i].Palette = old.Palette
-					fresh.Assets[i].PaletteOKLab = old.PaletteOKLab
-					fresh.Assets[i].PaletteShares = old.PaletteShares
-				} else {
-					a.texCache.Invalidate(fresh.Assets[i].ID)
-					delete(a.failures, fresh.Assets[i].ID)
+		if a.catalog.SameContent(fresh) {
+			a.indexBusy.Set(false)
+			return
+		}
+		if a.saveSeq != editEpoch {
+			a.RescanCurrentLibrary()
+			return
+		}
+		old := slices.Clone(a.catalog.Assets)
+		root := fresh.Root
+		go func() {
+			pack := protocol.OpenThumbPack(root)
+			changed := library.CarryOver(fresh, old, func(path string) bool {
+				if key, isPack := protocol.ParsePackThumbURI(path); isPack {
+					return pack.Has(key)
+				}
+				_, err := os.Stat(path)
+				return err == nil
+			})
+			if settings, err := protocol.ReadLibrarySettings(root); err == nil {
+				fresh.ApplyPinnedFolders(settings.PinnedFolders)
+				if len(settings.FolderOrder) > 0 {
+					fresh.ApplyFolderOrder(settings.FolderOrder)
 				}
 			}
-		}
-		if settings, err := protocol.ReadLibrarySettings(fresh.Root); err == nil && len(settings.FolderOrder) > 0 {
-			fresh.ApplyFolderOrder(settings.FolderOrder)
-		}
-		a.catalog = fresh
-		a.RecomputeFilter()
-		a.libraryRev.Update(func(v uint64) uint64 { return v + 1 })
-		a.refreshTrash()
-		a.saveCatalog(fresh)
-		a.afterScan()
+			a.ctx.Post(func() {
+				if expectedSeq != 0 && a.scanSeq != expectedSeq {
+					return
+				}
+				if a.catalog == nil || a.catalog.Root != root {
+					return
+				}
+				if a.saveSeq != editEpoch || a.batchRunning.Peek() {
+					// The catalog changed while we merged; the scan may be stale.
+					a.RescanCurrentLibrary()
+					return
+				}
+				for _, id := range changed {
+					a.texCache.Invalidate(id)
+					delete(a.failures, id)
+				}
+				a.catalog = fresh
+				a.invalidateSortCache()
+				a.RecomputeFilter()
+				a.libraryRev.Update(func(v uint64) uint64 { return v + 1 })
+				a.refreshTrash()
+				a.saveCatalog(fresh)
+				a.afterScan()
+			})
+		}()
 	})
 }
 
@@ -656,18 +778,19 @@ func (a *AppState) RescanCurrentLibrary() {
 		return
 	}
 	a.indexBusy.Set(true)
+	epoch := a.saveSeq
 	go func() {
 		fresh, err := library.ScanDirectory(root)
 		if err != nil {
 			a.ctx.Post(func() {
 				if seq == a.scanSeq {
 					a.indexBusy.Set(false)
-					a.Toast(err.Error())
+					a.ToastError("重新扫描资源库", err)
 				}
 			})
 			return
 		}
-		a.mergeAndApplyFreshScan(fresh, seq)
+		a.mergeAndApplyFreshScan(fresh, seq, epoch)
 	}()
 }
 
@@ -695,20 +818,23 @@ func (a *AppState) PickAndOpenLibrary() {
 	}()
 }
 
-func (a *AppState) RecomputeFilter() {
-	if a.catalog == nil {
-		a.visibleIdx = nil
-		a.filterRev.Update(func(v uint64) uint64 { return v + 1 })
-		return
-	}
-	start := time.Now()
+// invalidateSortCache forces the next RecomputeFilter to build its sort order anew.
+func (a *AppState) invalidateSortCache() {
+	a.sortOrderCat = nil
+}
 
+// filterQuery builds the gallery filter for a place (section, folder, tag)
+// with the current search, kind, color and rating filters. RecomputeFilter
+// uses it for the active place, hover prefetch for the place under the pointer.
+func (a *AppState) filterQuery(nav NavSection, folder, tag string) library.FilterQuery {
 	q := library.FilterQuery{
-		Folder:        a.activeFolder.Peek(),
-		Tag:           a.activeTag.Peek(),
+		Folder:        folder,
+		Tag:           tag,
 		Kind:          a.activeKind.Peek(),
-		FavoritesOnly: a.navSection.Peek() == NavFavorites,
+		FavoritesOnly: nav == NavFavorites,
+		UntaggedOnly:  nav == NavUntagged,
 		Query:         a.searchQuery.Peek(),
+		Text:          a.textIndex,
 	}
 	if hex := a.customColorHex.Peek(); hex != "" {
 		q.HasColor = true
@@ -722,8 +848,41 @@ func (a *AppState) RecomputeFilter() {
 		q.ColorMinShare = float32(a.colorMinShare.Peek())
 	}
 
+	q.MinRating = uint8(a.minRating.Peek())
+	return q
+}
+
+func (a *AppState) RecomputeFilter() {
+	if a.catalog == nil {
+		a.visibleIdx = nil
+		a.filterRev.Update(func(v uint64) uint64 { return v + 1 })
+		return
+	}
+	start := time.Now()
+
+	if a.navSection.Peek() == NavDuplicates {
+		selected, primary := a.selectionIDs()
+		a.visibleIdx = append(a.visibleIdx[:0], a.duplicateOrder()...)
+		a.remapSelection(selected, primary)
+		a.filterMs.Set(float64(time.Since(start).Microseconds()) / 1000.0)
+		a.filterRev.Update(func(v uint64) uint64 { return v + 1 })
+		if a.primaryVis.Peek() >= len(a.visibleIdx) {
+			a.ClearSelection()
+		}
+		return
+	}
+
+	q := a.filterQuery(a.navSection.Peek(), a.activeFolder.Peek(), a.activeTag.Peek())
+
 	selected, primary := a.selectionIDs()
-	filtered := a.catalog.Filter(q, a.visibleIdx[:0])
+	// Walk a cached sort instead of sorting every result: verifying that the cached
+	// order is still sorted is one linear pass, so typing in search never re-sorts.
+	if a.sortOrderCat != a.catalog {
+		a.sortOrder = a.sortOrder[:0]
+		a.sortOrderCat = a.catalog
+	}
+	a.sortOrder, _ = a.catalog.SortedOrder(a.sortOrder, a.sortField.Peek(), a.sortDesc.Peek())
+	filtered := a.catalog.FilterOrdered(q, a.sortOrder, a.visibleIdx[:0])
 
 	// Secondary thumbnail state filter
 	tf := a.thumbFilter.Peek()
@@ -741,7 +900,6 @@ func (a *AppState) RecomputeFilter() {
 		filtered = kept
 	}
 
-	a.catalog.Sort(filtered, a.sortField.Peek(), a.sortDesc.Peek())
 	a.visibleIdx = filtered
 	a.remapSelection(selected, primary)
 	a.filterMs.Set(float64(time.Since(start).Microseconds()) / 1000.0)
@@ -900,11 +1058,10 @@ func (a *AppState) ToggleFavoriteSelected() {
 			break
 		}
 	}
-	for _, idx := range idxs {
-		if err := a.catalog.SetFavorite(idx, wantFav); err != nil {
-			a.Toast(err.Error())
-			return
-		}
+	if _, err := a.catalog.SetFavoriteBatch(idxs, wantFav); err != nil {
+		a.ToastError("收藏", err)
+		a.libraryRev.Update(func(v uint64) uint64 { return v + 1 })
+		return
 	}
 	a.RecomputeFilter()
 	a.libraryRev.Update(func(v uint64) uint64 { return v + 1 })
@@ -922,11 +1079,10 @@ func (a *AppState) AddTagToSelected(tag string) {
 		return
 	}
 	idxs := a.SelectedCatalogIndices()
-	for _, idx := range idxs {
-		if err := a.catalog.AddTag(idx, clean); err != nil {
-			a.Toast(err.Error())
-			return
-		}
+	if _, err := a.catalog.AddTagBatch(idxs, clean); err != nil {
+		a.ToastError("添加标签", err)
+		a.libraryRev.Update(func(v uint64) uint64 { return v + 1 })
+		return
 	}
 	a.tagDraft.Set("")
 	a.saveCatalog(a.catalog)
@@ -940,7 +1096,7 @@ func (a *AppState) RemoveTagFromPrimary(tag string) {
 		return
 	}
 	if err := a.catalog.RemoveTag(idx, tag); err != nil {
-		a.Toast(err.Error())
+		a.ToastError("移除标签", err)
 		return
 	}
 	a.RecomputeFilter()
@@ -958,45 +1114,11 @@ func (a *AppState) CommitNotePrimary() {
 		return
 	}
 	if err := a.catalog.SetNote(idx, next); err != nil {
-		a.Toast("保存备注失败：" + err.Error())
+		a.ToastError("保存备注", err)
 		return
 	}
 	a.saveCatalog(a.catalog)
 	a.Toast("备注已保存")
-}
-
-func (a *AppState) RotateSelected(quarterTurns int) {
-	if a.catalog == nil {
-		return
-	}
-	idxs := a.SelectedCatalogIndices()
-	if len(idxs) == 0 {
-		return
-	}
-	count := 0
-	for _, idx := range idxs {
-		rec := &a.catalog.Assets[idx]
-		if !imaging.CanModifyKind(rec.Kind) {
-			continue
-		}
-		w, h, err := imaging.RotateFile(rec.SourcePath, quarterTurns)
-		if err != nil {
-			continue
-		}
-		a.updatedImage(rec, w, h)
-
-		count++
-	}
-	if count > 0 {
-		a.texRev.Update(func(v uint64) uint64 { return v + 1 })
-		a.libraryRev.Update(func(v uint64) uint64 { return v + 1 })
-		a.RecomputeFilter()
-		a.saveCatalog(a.catalog)
-		a.autoThumbnails()
-		a.Toast(fmt.Sprintf("已旋转 %d 张图片", count))
-	} else {
-		a.Toast("无法旋转选中图片，请检查格式和写入权限")
-	}
 }
 
 func (a *AppState) CopyPrimaryToClipboard() {
@@ -1004,8 +1126,19 @@ func (a *AppState) CopyPrimaryToClipboard() {
 	if asset == nil {
 		return
 	}
-	if err := darwin.CopyImageToClipboard(asset.SourcePath); err != nil {
-		a.Toast("复制图片失败：" + err.Error())
+	path := asset.SourcePath
+	if asset.Kind == protocol.KindJXL {
+		// Paste targets rarely read JPEG XL: copy it as a JPEG (the original
+		// JPEG itself when the file was transcoded from one).
+		p, err := jxlAsJPEGTemp(path)
+		if err != nil {
+			a.ToastError("复制图片", err)
+			return
+		}
+		path = p
+	}
+	if err := darwin.CopyImageToClipboard(path); err != nil {
+		a.ToastError("复制图片", err)
 		return
 	}
 	a.Toast("已复制图片到剪贴板：" + asset.Name)
@@ -1034,7 +1167,7 @@ func (a *AppState) ShareSelected() {
 	}
 	go func() {
 		if err := mygo.Share(mygo.ShareOptions{Files: paths}); err != nil && a.ctx != nil {
-			a.ctx.Post(func() { a.Toast("系统分享失败：" + err.Error()) })
+			a.ctx.Post(func() { a.ToastError("系统分享", err) })
 		}
 	}()
 }
@@ -1078,17 +1211,7 @@ func (a *AppState) TrashSelected() {
 	if len(idxs) == 0 {
 		return
 	}
-	created, err := a.catalog.MoveToTrash(idxs)
-	if err != nil {
-		a.Toast("移入回收站失败：" + err.Error())
-		return
-	}
-	a.ClearSelection()
-	a.refreshTrash()
-	a.RecomputeFilter()
-	a.libraryRev.Update(func(v uint64) uint64 { return v + 1 })
-	a.saveCatalog(a.catalog)
-	a.Toast(fmt.Sprintf("已移入回收站 %d 个素材", len(created)))
+	a.trashWithUndo(idxs)
 }
 
 func (a *AppState) refreshTrash() {
@@ -1098,7 +1221,7 @@ func (a *AppState) refreshTrash() {
 	}
 	items, err := protocol.ReadTrash(a.catalog.Root)
 	if err != nil {
-		a.Toast("读取回收站失败：" + err.Error())
+		a.ToastError("读取回收站", err)
 	}
 	a.trashItems = items
 	a.trashContents.Update(func(i int) int { return i + 1 })
@@ -1113,7 +1236,7 @@ func (a *AppState) restoreItems(ids []string) {
 	}
 	n, err := a.catalog.RestoreFromTrash(ids)
 	if err != nil {
-		a.Toast("还原失败：" + err.Error())
+		a.ToastError("还原", err)
 		return
 	}
 	a.refreshTrash()
@@ -1129,7 +1252,7 @@ func (a *AppState) EmptyTrash() {
 		return
 	}
 	if err := a.catalog.EmptyTrash(); err != nil {
-		a.Toast("清空回收站失败：" + err.Error())
+		a.ToastError("清空回收站", err)
 		return
 	}
 	a.refreshTrash()
@@ -1193,7 +1316,7 @@ func (a *AppState) ConfirmCollect(destFolder string) {
 	if len(a.collectDraft.FilePaths) > 0 {
 		added, err := a.catalog.CollectFiles(a.collectDraft.FilePaths, destFolder)
 		if err != nil {
-			a.Toast("收藏失败：" + err.Error())
+			a.ToastError("收藏", err)
 			return
 		}
 		if added == 0 {
@@ -1203,7 +1326,7 @@ func (a *AppState) ConfirmCollect(destFolder string) {
 		}
 	} else if len(a.collectDraft.ImageBytes) > 0 {
 		if _, err := a.catalog.CollectImageBytes(a.collectDraft.ImageBytes, a.collectDraft.Title, a.collectDraft.SourceURL, destFolder); err != nil {
-			a.Toast("收藏剪贴板图片失败：" + err.Error())
+			a.ToastError("收藏剪贴板图片", err)
 			return
 		}
 		if len(a.catalog.Assets) == prevCount {
@@ -1239,10 +1362,27 @@ func (a *AppState) ReorderFolder(folderPath string, delta int) {
 	}
 	order = slices.Insert(slices.Delete(order, pos, pos+1), next, folderPath)
 	if err := a.catalog.SaveFolderOrder(order); err != nil {
-		a.Toast(err.Error())
+		a.ToastError("保存文件夹顺序", err)
 		return
 	}
 	a.libraryRev.Update(func(v uint64) uint64 { return v + 1 })
+}
+
+func (a *AppState) TogglePinFolder(folderPath string) {
+	if a.catalog == nil || folderPath == "" || folderPath == "/" {
+		return
+	}
+	pinned, err := a.catalog.TogglePinFolder(folderPath)
+	if err != nil {
+		a.ToastError("置顶", err)
+		return
+	}
+	a.libraryRev.Update(func(v uint64) uint64 { return v + 1 })
+	if pinned {
+		a.Toast("已置顶文件夹：" + filepath.Base(folderPath))
+	} else {
+		a.Toast("已取消置顶：" + filepath.Base(folderPath))
+	}
 }
 
 func (a *AppState) OpenSettings() {
@@ -1307,10 +1447,185 @@ func (a *AppState) ClearColorFilter() {
 
 func (a *AppState) ClearAllFilters() {
 	a.navSection.Set(NavLibrary)
+	a.minRating.Set(0)
 	a.activeTag.Set("")
 	a.activeKind.Set("")
 	a.thumbFilter.Set(ThumbFilterAll)
 	a.colorIndex.Set(-1)
 	a.customColorHex.Set("")
 	a.searchQuery.Set("")
+}
+
+// assetDragPayload is the in-app typed drag value carried from Gallery tiles to Sidebar drop targets.
+type assetDragPayload struct {
+	IDs []string
+}
+
+func (a *AppState) SelectedAssetIDs() []string {
+	idxs := a.SelectedCatalogIndices()
+	if len(idxs) == 0 || a.catalog == nil {
+		return nil
+	}
+	out := make([]string, 0, len(idxs))
+	for _, idx := range idxs {
+		if idx >= 0 && idx < len(a.catalog.Assets) {
+			out = append(out, a.catalog.Assets[idx].ID)
+		}
+	}
+	return out
+}
+
+func (a *AppState) indicesForIDs(ids []string) []int {
+	if a.catalog == nil || len(ids) == 0 {
+		return nil
+	}
+	seen := make(map[int]struct{}, len(ids))
+	out := make([]int, 0, len(ids))
+	for _, id := range ids {
+		if idx := a.catalog.FindIndexByID(id); idx >= 0 {
+			if _, dup := seen[idx]; !dup {
+				seen[idx] = struct{}{}
+				out = append(out, idx)
+			}
+		}
+	}
+	return out
+}
+
+func (a *AppState) MoveAssetIDsToFolder(ids []string, destFolder string) {
+	if a.catalog == nil {
+		return
+	}
+	idxs := a.indicesForIDs(ids)
+	if len(idxs) == 0 {
+		return
+	}
+	if destFolder == "" {
+		destFolder = "/"
+	}
+	moved, err := a.catalog.MoveAssets(idxs, destFolder)
+	if err != nil {
+		a.ToastError("移动", err)
+		return
+	}
+	if moved == 0 {
+		a.Toast("素材已在目标文件夹中")
+		return
+	}
+	a.ClearSelection()
+	a.RecomputeFilter()
+	a.libraryRev.Update(func(v uint64) uint64 { return v + 1 })
+	a.saveCatalog(a.catalog)
+	a.autoThumbnails()
+	label := destFolder
+	if label == "/" {
+		label = "根目录"
+	} else {
+		label = filepath.Base(destFolder)
+	}
+	a.Toast(fmt.Sprintf("已移动 %d 个素材到 %s", moved, label))
+}
+
+func (a *AppState) AddTagToAssetIDs(ids []string, tag string) {
+	clean := strings.TrimSpace(tag)
+	if clean == "" || a.catalog == nil {
+		return
+	}
+	idxs := a.indicesForIDs(ids)
+	if len(idxs) == 0 {
+		return
+	}
+	if _, err := a.catalog.AddTagBatch(idxs, clean); err != nil {
+		a.ToastError("添加标签", err)
+		a.libraryRev.Update(func(v uint64) uint64 { return v + 1 })
+		return
+	}
+	a.saveCatalog(a.catalog)
+	a.RecomputeFilter()
+	a.libraryRev.Update(func(v uint64) uint64 { return v + 1 })
+	a.selectionRev.Update(func(v uint64) uint64 { return v + 1 })
+	a.Toast(fmt.Sprintf("已为 %d 个素材添加标签「%s」", len(idxs), clean))
+}
+
+func (a *AppState) RemoveTagFromSelected(tag string) {
+	if a.catalog == nil {
+		return
+	}
+	idxs := a.SelectedCatalogIndices()
+	if len(idxs) == 0 {
+		return
+	}
+	if _, err := a.catalog.RemoveTagBatch(idxs, tag); err != nil {
+		a.ToastError("移除标签", err)
+		a.libraryRev.Update(func(v uint64) uint64 { return v + 1 })
+		return
+	}
+	a.saveCatalog(a.catalog)
+	a.RecomputeFilter()
+	a.libraryRev.Update(func(v uint64) uint64 { return v + 1 })
+	a.selectionRev.Update(func(v uint64) uint64 { return v + 1 })
+}
+
+func (a *AppState) SetFavoriteByIDs(ids []string, fav bool) {
+	if a.catalog == nil {
+		return
+	}
+	idxs := a.indicesForIDs(ids)
+	if len(idxs) == 0 {
+		return
+	}
+	if _, err := a.catalog.SetFavoriteBatch(idxs, fav); err != nil {
+		a.ToastError("收藏", err)
+		a.libraryRev.Update(func(v uint64) uint64 { return v + 1 })
+		return
+	}
+	a.RecomputeFilter()
+	a.libraryRev.Update(func(v uint64) uint64 { return v + 1 })
+	a.selectionRev.Update(func(v uint64) uint64 { return v + 1 })
+	a.saveCatalog(a.catalog)
+	if fav {
+		a.Toast(fmt.Sprintf("已收藏 %d 个素材", len(idxs)))
+	} else {
+		a.Toast(fmt.Sprintf("已取消收藏 %d 个素材", len(idxs)))
+	}
+}
+
+func (a *AppState) TrashAssetIDs(ids []string) {
+	if a.catalog == nil {
+		return
+	}
+	idxs := a.indicesForIDs(ids)
+	if len(idxs) == 0 {
+		return
+	}
+	a.trashWithUndo(idxs)
+}
+
+func (a *AppState) CollectFilesDirectToFolder(paths []string, destFolder string) {
+	if a.catalog == nil || len(paths) == 0 {
+		return
+	}
+	valid := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if _, ok := protocol.KindFromExt(p); ok {
+			valid = append(valid, p)
+		}
+	}
+	if len(valid) == 0 {
+		return
+	}
+	added, err := a.catalog.CollectFiles(valid, destFolder)
+	if err != nil {
+		a.ToastError("导入", err)
+		return
+	}
+	if added > 0 {
+		a.saveCatalog(a.catalog)
+		a.autoThumbnails()
+		a.RecomputeFilter()
+		a.libraryRev.Update(func(v uint64) uint64 { return v + 1 })
+		a.Toast(fmt.Sprintf("已导入 %d 张图片到 %s", added, filepath.Base(destFolder)))
+	} else {
+		a.Toast("目标文件夹已存在相同图片")
+	}
 }

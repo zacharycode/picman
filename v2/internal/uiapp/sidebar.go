@@ -11,9 +11,9 @@ import (
 
 // renderSidebar renders a full-height macOS / Sooty-style sidebar spanning from Y=0 to window bottom:
 // 0) 44px draggable header strip housing macOS traffic lights + sidebar collapse button
-// 1) Folder pane (Library Switcher + Open/Search + Smart Nav [全部素材 / 已收藏] + inset rounded folder rows)
-// 2) Tag pane (inset rounded tag rows)
-// 3) Bottom Trash row (with right-click empty trash)
+// 1) Folder pane (Library Switcher + Open/Search + Smart Nav [全部素材 / 已收藏 / 未打标签] + pinned & drag-target folders)
+// 2) Tag pane (inset rounded tag rows that also accept dropped assets for instant batch tagging!)
+// 3) Bottom Trash row (accepts dropped assets + right-click empty trash, aligned 34px hairline with Status Bar)
 func (a *AppState) renderSidebar() {
 	ui.Column().Style(
 		s.Width(func() s.Length { return s.Px(float32(a.sidebarWidth.Get())) }),
@@ -117,7 +117,7 @@ func (a *AppState) renderSidebar() {
 				})
 			})
 
-			// Scrollable inset-rounded macOS sidebar rows (zero-rebuild reactive selection!)
+			// Scrollable inset-rounded macOS sidebar rows (zero-rebuild reactive selection + drag-and-drop targets!)
 			ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(1), s.Padding(2, 8, 8, 8)).Children(func() {
 					ui.Dynamic(func() {
@@ -133,10 +133,11 @@ func (a *AppState) renderSidebar() {
 
 						tok := a.tokens()
 						if q == "" {
-							// 1) "全部素材" row
+							// 1) "全部素材" row (drop assets here to move to library root "/")
 							isAllSel := ui.NewMemo(func() bool {
 								return a.navSection.Get() == NavLibrary && a.activeFolder.Get() == "/"
 							})
+							allDropOver := ui.NewSignal(false)
 							ui.Row().
 								Label("全部素材").
 								Style(
@@ -151,16 +152,30 @@ func (a *AppState) renderSidebar() {
 									hoverFade,
 								).
 								Style(s.Background(func() s.Color {
+									if allDropOver.Get() {
+										return tok.AccentBg
+									}
 									if isAllSel.Get() {
 										return tok.HoverStrong
 									}
 									return s.Color{}
-								})).
+								}), s.BorderWidth(func() float32 {
+									if allDropOver.Get() {
+										return 1.2
+									}
+									return 0
+								}), s.BorderColor(tok.Accent)).
+								OnDragOver(func(_ assetDragPayload, over bool) { allDropOver.Set(over) }).
+								OnDrop(func(p assetDragPayload, _ ui.Point) {
+									allDropOver.Set(false)
+									a.MoveAssetIDsToFolder(p.IDs, "/")
+								}).
 								OnClick(func() {
 									a.navSection.Set(NavLibrary)
 									a.activeFolder.Set("/")
 									a.ScheduleSavePrefs()
 								}).
+								OnHover(a.hoverPrefetch(func() (NavSection, string, string) { return NavLibrary, "/", a.activeTag.Peek() })).
 								Children(func() {
 									allIcon := ui.Box().Style(s.Width(13), s.Height(13), s.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
 										col := tok.Text2
@@ -187,16 +202,20 @@ func (a *AppState) renderSidebar() {
 									ui.Text(fmt.Sprintf("%d", len(a.catalog.Assets))).Style(s.FontSize(11), s.TextColor(tok.Muted))
 								})
 
-							// 2) "已收藏" quick smart filter row (Sooty / Apple Photos style)
-							favCount := 0
+							// 2) "已收藏" quick smart filter row (drop assets here to mark Favorite!)
+							favCount, untaggedCount := 0, 0
 							for i := range a.catalog.Assets {
 								if a.catalog.Assets[i].Favorite {
 									favCount++
+								}
+								if len(a.catalog.Assets[i].Tags) == 0 {
+									untaggedCount++
 								}
 							}
 							isFavSel := ui.NewMemo(func() bool {
 								return a.navSection.Get() == NavFavorites
 							})
+							favDropOver := ui.NewSignal(false)
 							ui.Row().
 								Label("已收藏").
 								Style(
@@ -211,11 +230,24 @@ func (a *AppState) renderSidebar() {
 									hoverFade,
 								).
 								Style(s.Background(func() s.Color {
+									if favDropOver.Get() {
+										return tok.AccentBg
+									}
 									if isFavSel.Get() {
 										return tok.HoverStrong
 									}
 									return s.Color{}
-								})).
+								}), s.BorderWidth(func() float32 {
+									if favDropOver.Get() {
+										return 1.2
+									}
+									return 0
+								}), s.BorderColor(tok.Accent)).
+								OnDragOver(func(_ assetDragPayload, over bool) { favDropOver.Set(over) }).
+								OnDrop(func(p assetDragPayload, _ ui.Point) {
+									favDropOver.Set(false)
+									a.SetFavoriteByIDs(p.IDs, true)
+								}).
 								OnClick(func() {
 									if a.navSection.Peek() == NavFavorites {
 										a.navSection.Set(NavLibrary)
@@ -223,9 +255,10 @@ func (a *AppState) renderSidebar() {
 										a.navSection.Set(NavFavorites)
 									}
 								}).
+								OnHover(a.hoverPrefetch(func() (NavSection, string, string) { return NavFavorites, a.activeFolder.Peek(), a.activeTag.Peek() })).
 								Children(func() {
 									favIcon := ui.Box().Style(s.Width(13), s.Height(13), s.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
-										if isFavSel.Peek() {
+										if isFavSel.Peek() || favDropOver.Peek() {
 											p.Icon(icons["heart.fill"], r, s.Hex("#EF5B5B"))
 										} else {
 											p.Icon(icons["heart"], r, tok.Text2)
@@ -233,6 +266,7 @@ func (a *AppState) renderSidebar() {
 									})
 									ui.Effect(func() {
 										_ = isFavSel.Get()
+										_ = favDropOver.Get()
 										favIcon.Repaint()
 									})
 									ui.Text("已收藏").Style(s.FontSize(12.5), s.FontWeight(func() s.Weight {
@@ -251,6 +285,82 @@ func (a *AppState) renderSidebar() {
 									}
 								})
 
+							// 3) "未打标签" Sooty-style smart view (shown cleanly right under 已收藏)
+							isUntaggedSel := ui.NewMemo(func() bool {
+								return a.navSection.Get() == NavUntagged
+							})
+							ui.Row().
+								Label("未打标签").
+								Style(
+									s.Width(s.Fill),
+									s.Height(28),
+									s.Padding(0, 8),
+									s.Radius(6),
+									s.Align(s.Center),
+									s.Gap(8),
+									s.Cursor(s.CursorPointer),
+									s.Hover(s.Background(tok.Hover)),
+									hoverFade,
+								).
+								Style(s.Background(func() s.Color {
+									if isUntaggedSel.Get() {
+										return tok.HoverStrong
+									}
+									return s.Color{}
+								})).
+								OnClick(func() {
+									if a.navSection.Peek() == NavUntagged {
+										a.navSection.Set(NavLibrary)
+									} else {
+										a.activeTag.Set("")
+										a.navSection.Set(NavUntagged)
+									}
+								}).
+								OnHover(a.hoverPrefetch(func() (NavSection, string, string) { return NavUntagged, a.activeFolder.Peek(), "" })).
+								Children(func() {
+									utIcon := ui.Box().Style(s.Width(13), s.Height(13), s.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
+										col := tok.Text2
+										if isUntaggedSel.Peek() {
+											col = tok.TextStrong
+										}
+										p.Icon(icons["Inbox"], r, col)
+									})
+									ui.Effect(func() {
+										_ = isUntaggedSel.Get()
+										utIcon.Repaint()
+									})
+									ui.Text("未打标签").Style(s.FontSize(12.5), s.FontWeight(func() s.Weight {
+										if isUntaggedSel.Get() {
+											return s.Weight(500)
+										}
+										return s.Weight(400)
+									}), s.TextColor(func() s.Color {
+										if isUntaggedSel.Get() {
+											return tok.TextStrong
+										}
+										return tok.Text2
+									}), s.Grow(1), s.NoWrap(true))
+									if untaggedCount > 0 {
+										ui.Text(fmt.Sprintf("%d", untaggedCount)).Style(s.FontSize(11), s.TextColor(tok.Muted))
+									}
+								})
+
+							a.sidebarNavRow("相似与重复", "Copy", func() int {
+								_ = a.dupRev.Get()
+								if a.dupCatalog != a.catalog {
+									return 0
+								}
+								return len(a.dupGroups)
+							}(), ui.NewMemo(func() bool { return a.navSection.Get() == NavDuplicates }), func() {
+								if a.navSection.Peek() == NavDuplicates {
+									a.navSection.Set(NavLibrary)
+								} else {
+									a.OpenDuplicates()
+								}
+							}, nil)
+
+							a.renderSmartFolders(tok)
+
 							if len(a.catalog.Folders) > 1 {
 								ui.Text("文件夹").Style(s.FontSize(11), s.FontWeight(s.Weight(600)), s.TextColor(tok.Muted), s.Padding(8, 8, 3, 8))
 							}
@@ -267,10 +377,12 @@ func (a *AppState) renderSidebar() {
 							shown++
 							fp := folder.Path
 							tIdx := target
+							isPinned := a.catalog.IsPinnedFolder(fp)
 
 							isSelected := ui.NewMemo(func() bool {
 								return a.navSection.Get() == NavLibrary && a.activeFolder.Get() == fp
 							})
+							dropOver := ui.NewSignal(false)
 
 							ui.Row().
 								Style(
@@ -285,25 +397,51 @@ func (a *AppState) renderSidebar() {
 									hoverFade,
 								).
 								Style(s.Background(func() s.Color {
+									if dropOver.Get() {
+										return tok.AccentBg
+									}
 									if isSelected.Get() {
 										return tok.HoverStrong
 									}
 									return s.Color{}
-								})).
+								}), s.BorderWidth(func() float32 {
+									if dropOver.Get() {
+										return 1.2
+									}
+									return 0
+								}), s.BorderColor(tok.Accent)).
 								OnClick(func() {
 									a.navSection.Set(NavLibrary)
 									a.activeFolder.Set(fp)
 									a.ScheduleSavePrefs()
 								}).
-								Drag(fp).OnDrop(func(src string, _ ui.Point) {
-								for i, f := range a.catalog.Folders {
-									if f.Path == src {
-										a.ReorderFolder(src, tIdx-i)
-										return
+								OnHover(a.hoverPrefetch(func() (NavSection, string, string) { return NavLibrary, fp, a.activeTag.Peek() })).
+								Drag(fp).
+								OnDrop(func(src string, _ ui.Point) {
+									for i, f := range a.catalog.Folders {
+										if f.Path == src {
+											a.ReorderFolder(src, tIdx-i)
+											return
+										}
 									}
-								}
-							}).
+								}).
+								OnDragOver(func(_ assetDragPayload, over bool) { dropOver.Set(over) }).
+								OnDrop(func(p assetDragPayload, _ ui.Point) {
+									dropOver.Set(false)
+									a.MoveAssetIDsToFolder(p.IDs, fp)
+								}).
+								OnFileDragOver(func(over bool) { dropOver.Set(over) }).
+								OnFileDrop(func(files []string) {
+									dropOver.Set(false)
+									a.CollectFilesDirectToFolder(files, fp)
+								}).
 								ContextMenu(func(m *ui.Menu) {
+									if isPinned {
+										m.Item("取消置顶").OnClick(func() { a.TogglePinFolder(fp) })
+									} else {
+										m.Item("置顶文件夹").OnClick(func() { a.TogglePinFolder(fp) })
+									}
+									m.Separator()
 									m.Item("重命名").OnClick(func() {
 										a.activeFolder.Set(fp)
 										a.modalInput.Set(filepath.Base(fp))
@@ -321,6 +459,7 @@ func (a *AppState) renderSidebar() {
 									m.Item("上移排序").OnClick(func() { a.ReorderFolder(fp, -1) })
 									m.Item("下移排序").OnClick(func() { a.ReorderFolder(fp, 1) })
 									m.Separator()
+									m.Item("压缩此文件夹的图片…").OnClick(func() { a.OpenCompressFolder(fp) })
 									m.Item("为此文件夹生成缩略图").OnClick(func() {
 										a.activeFolder.Set(fp)
 										a.StartThumbnailGeneration(false, true)
@@ -329,13 +468,14 @@ func (a *AppState) renderSidebar() {
 								Children(func() {
 									folderIcon := ui.Box().Style(s.Width(13), s.Height(13), s.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
 										col := tok.Text2
-										if isSelected.Peek() {
+										if isSelected.Peek() || dropOver.Peek() {
 											col = tok.TextStrong
 										}
 										p.Icon(icons["folder"], r, col)
 									})
 									ui.Effect(func() {
 										_ = isSelected.Get()
+										_ = dropOver.Get()
 										folderIcon.Repaint()
 									})
 									ui.Text(folder.Name).Style(s.FontSize(12.5), s.FontWeight(func() s.Weight {
@@ -349,6 +489,9 @@ func (a *AppState) renderSidebar() {
 										}
 										return tok.Text2
 									}), s.Grow(1), s.SingleLine(true))
+									if isPinned {
+										RenderSymbol("Pin", 10.5, tok.Accent, "")
+									}
 									ui.Text(fmt.Sprintf("%d", folder.Count)).Style(s.FontSize(11), s.TextColor(tok.Muted))
 								})
 						}
@@ -408,6 +551,7 @@ func (a *AppState) renderSidebar() {
 		})
 
 		// ── 3. Trash Row (exact 34px total height so bottom hairline meets Center Status Bar!) ──
+		trashDropOver := ui.NewSignal(false)
 		ui.Row().
 			Style(
 				s.Width(s.Fill),
@@ -432,11 +576,24 @@ func (a *AppState) renderSidebar() {
 						hoverFade,
 					).
 					Style(s.Background(func() s.Color {
+						if trashDropOver.Get() {
+							return a.tokens().DangerBg
+						}
 						if a.navSection.Get() == NavTrash {
 							return a.tokens().HoverStrong
 						}
 						return s.Color{}
-					})).
+					}), s.BorderWidth(func() float32 {
+						if trashDropOver.Get() {
+							return 1.2
+						}
+						return 0
+					}), s.BorderColor(a.tokens().Danger)).
+					OnDragOver(func(_ assetDragPayload, over bool) { trashDropOver.Set(over) }).
+					OnDrop(func(p assetDragPayload, _ ui.Point) {
+						trashDropOver.Set(false)
+						a.TrashAssetIDs(p.IDs)
+					}).
 					OnClick(func() {
 						clear(a.trashSelected)
 						a.navSection.Set(NavTrash)
@@ -468,29 +625,47 @@ func (a *AppState) renderSidebar() {
 func (a *AppState) sidebarTagChip(i int, label, tagValue string, onClick func()) {
 	tok := a.tokens()
 	isActive := ui.NewMemo(func() bool { return a.activeTag.Get() == tagValue })
-	ui.Row().Label("标签 "+label).
+	dropOver := ui.NewSignal(false)
+	row := ui.Row().Label("标签 "+label).
 		Style(s.Height(27), s.Width(s.Fill), s.Padding(0, 8), s.Radius(6), s.Align(s.Center), s.Gap(8), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.Hover)), hoverFade).
 		Style(s.Background(func() s.Color {
+			if dropOver.Get() {
+				return tok.AccentBg
+			}
 			if isActive.Get() {
 				return tok.HoverStrong
 			}
 			return s.Color{}
-		})).
+		}), s.BorderWidth(func() float32 {
+			if dropOver.Get() {
+				return 1.2
+			}
+			return 0
+		}), s.BorderColor(tok.Accent)).
 		OnClick(onClick).
-		Children(func() {
-			RenderSymbol("tag", 12.5, s.Hex([]string{"#e56587", "#dda524", "#46aec9"}[i%3]), "")
-			ui.Text(label).Style(s.FontSize(12.5), s.FontWeight(func() s.Weight {
-				if isActive.Get() {
-					return s.Weight(500)
-				}
-				return s.Weight(400)
-			}), s.TextColor(func() s.Color {
-				if isActive.Get() {
-					return tok.TextStrong
-				}
-				return tok.Text2
-			}), s.Grow(1), s.SingleLine(true))
-		})
+		OnHover(a.hoverPrefetch(func() (NavSection, string, string) { return NavLibrary, a.activeFolder.Peek(), tagValue }))
+	if tagValue != "" {
+		tg := tagValue
+		row.OnDragOver(func(_ assetDragPayload, over bool) { dropOver.Set(over) }).
+			OnDrop(func(p assetDragPayload, _ ui.Point) {
+				dropOver.Set(false)
+				a.AddTagToAssetIDs(p.IDs, tg)
+			})
+	}
+	row.Children(func() {
+		RenderSymbol("tag", 12.5, s.Hex([]string{"#e56587", "#dda524", "#46aec9"}[i%3]), "")
+		ui.Text(label).Style(s.FontSize(12.5), s.FontWeight(func() s.Weight {
+			if isActive.Get() {
+				return s.Weight(500)
+			}
+			return s.Weight(400)
+		}), s.TextColor(func() s.Color {
+			if isActive.Get() {
+				return tok.TextStrong
+			}
+			return tok.Text2
+		}), s.Grow(1), s.SingleLine(true))
+	})
 }
 
 // renderLibrarySwitcherPopover renders a sleek recent-libraries & quick-actions menu under the sidebar title.

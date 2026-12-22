@@ -241,10 +241,21 @@ func (c *Catalog) RestoreFromTrash(ids []string) (int, error) {
 	}
 	var remaining []protocol.TrashItem
 	var restored []AssetRecord
+	var discard []string      // compressed copies replaced by their restored originals
+	replaced := map[int]int{} // catalog index of such a copy -> index in restored
+	var restoredSize [][2]uint32
+	trashDir := protocol.TrashDir(c.Root)
 	for _, it := range items {
 		if !wanted[it.ID] {
 			remaining = append(remaining, it)
 			continue
+		}
+		copyIdx, e := c.undoReplacement(p, &it, trashDir, &discard)
+		if e != nil {
+			return 0, e
+		}
+		if copyIdx >= 0 {
+			replaced[copyIdx] = len(restored)
 		}
 		rel, ok := protocol.SanitizeRelativePath(it.OriginalRelativePath)
 		if !ok {
@@ -274,10 +285,36 @@ func (c *Catalog) RestoreFromTrash(ids []string) (int, error) {
 		}
 		rel, _ = filepath.Rel(c.Root, path)
 		rel = filepath.ToSlash(rel)
-		restored = append(restored, AssetRecord{ID: rel, Bytes: fi.Size(), ModifiedNS: fi.ModTime().UnixNano(), RelativePath: rel, SourcePath: path, Folder: folder, FolderLower: normalized(folder), Name: name, NameLower: normalized(name), Kind: it.Kind, SizeKB: max(1, uint64(fi.Size()+1023)/1024), ModifiedUnix: fi.ModTime().Unix(), ModifiedAt: fi.ModTime().Format("2006-01-02 15:04"), Favorite: it.Metadata.Favorite, Note: it.Metadata.Note, Tags: it.Metadata.Tags, ExtraSearch: buildExtraSearch(it.Metadata.Note, it.Metadata.Tags), Swatch: deterministicSwatch(rel)})
+		restoredSize = append(restoredSize, [2]uint32{it.Width, it.Height})
+		restored = append(restored, AssetRecord{ID: rel, Bytes: fi.Size(), ModifiedNS: fi.ModTime().UnixNano(), RelativePath: rel, SourcePath: path, Folder: folder, FolderLower: normalized(folder), Name: name, NameLower: normalized(name), Kind: it.Kind, SizeKB: max(1, uint64(fi.Size()+1023)/1024), ModifiedUnix: fi.ModTime().Unix(), ModifiedAt: fi.ModTime().Format("2006-01-02 15:04"), Favorite: it.Metadata.Favorite, Rating: uint8(min(max(it.Metadata.Rating, 0), 5)), Note: it.Metadata.Note, Tags: it.Metadata.Tags, ExtraSearch: buildExtraSearch(it.Metadata.Note, it.Metadata.Tags), Swatch: deterministicSwatch(rel)})
 	}
 	if err = p.commit(func() error { return protocol.WriteTrash(c.Root, remaining) }); err != nil {
 		return 0, err
+	}
+	for _, f := range discard {
+		os.Remove(f)
+	}
+	if len(replaced) > 0 {
+		pack := protocol.OpenThumbPack(c.Root)
+		for copyIdx, ri := range replaced {
+			cp := &c.Assets[copyIdx]
+			r := &restored[ri]
+			if r.Width, r.Height = restoredSize[ri][0], restoredSize[ri][1]; r.Width == 0 || r.Height == 0 {
+				r.Width, r.Height = cp.Width, cp.Height
+			}
+			r.ThumbHash, r.Palette, r.PaletteOKLab, r.PaletteShares = cp.ThumbHash, cp.Palette, cp.PaletteOKLab, cp.PaletteShares
+			if cp.ThumbnailReady {
+				c.carryThumbnail(pack, r, protocol.ThumbPackKey(cp.RelativePath, cp.Kind, cp.Bytes, cp.ModifiedUnix))
+			}
+		}
+		kept := c.Assets[:0]
+		for i, a := range c.Assets {
+			if _, gone := replaced[i]; !gone {
+				kept = append(kept, a)
+			}
+		}
+		clear(c.Assets[len(kept):])
+		c.Assets = kept
 	}
 	c.Assets = append(c.Assets, restored...)
 	c.rebuildDerivedStats()
@@ -290,6 +327,30 @@ func (c *Catalog) EmptyTrash() error {
 	}
 	var remaining []protocol.TrashItem
 	for _, it := range items {
+		if e := os.Remove(it.TrashFilePath); e != nil && !errors.Is(e, os.ErrNotExist) {
+			remaining = append(remaining, it)
+			err = errors.Join(err, e)
+		}
+	}
+	return errors.Join(err, protocol.WriteTrash(c.Root, remaining))
+}
+
+// DeleteFromTrash permanently deletes the given trash items.
+func (c *Catalog) DeleteFromTrash(ids []string) error {
+	items, err := protocol.ReadTrash(c.Root)
+	if err != nil {
+		return err
+	}
+	del := map[string]bool{}
+	for _, id := range ids {
+		del[id] = true
+	}
+	var remaining []protocol.TrashItem
+	for _, it := range items {
+		if !del[it.ID] {
+			remaining = append(remaining, it)
+			continue
+		}
 		if e := os.Remove(it.TrashFilePath); e != nil && !errors.Is(e, os.ErrNotExist) {
 			remaining = append(remaining, it)
 			err = errors.Join(err, e)

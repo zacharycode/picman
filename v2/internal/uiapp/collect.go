@@ -116,6 +116,9 @@ func verifyImage(data []byte, title string) (*ui.Bitmap, string, error) {
 		return nil, "", errors.New("图片为空或超过 64 MB")
 	}
 	kind := map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp"}[http.DetectContentType(data)]
+	if kind == "" && darwin.IsJXLData(data) {
+		kind = ".jxl"
+	}
 	if kind == "" {
 		if len(data) > 12 && (string(data[4:12]) == "ftypavif" || string(data[4:12]) == "ftypavis") {
 			kind = ".avif"
@@ -208,7 +211,7 @@ func (a *AppState) beginCollect() {
 			}
 			if err != nil {
 				a.closeDialog()
-				a.Toast("读取图片失败：" + err.Error())
+				a.ToastError("读取图片", err)
 				return
 			}
 			a.collectDraft = draft
@@ -252,7 +255,7 @@ func (a *AppState) confirmDestination() {
 	}
 	moved, err := a.catalog.MoveAssets(a.SelectedCatalogIndices(), dest)
 	if err != nil {
-		a.Toast("移动失败：" + err.Error())
+		a.ToastError("移动", err)
 		return
 	}
 	a.closeDialog()
@@ -290,9 +293,9 @@ func (a *AppState) destinationPanel(collect bool) {
 						}
 					})
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(5)).Children(func() {
-						ui.Text(draft.Title).Style(s.FontSize(13), s.NoWrap(true), s.Ellipsis("…"))
+						ui.Text(draft.Title).Style(s.FontSize(13), s.SingleLine(true))
 						if draft.SourceURL != "" {
-							ui.Text(draft.SourceURL).Style(s.FontSize(11), s.TextColor(tok.Muted), s.NoWrap(true), s.Ellipsis("…"))
+							ui.Text(draft.SourceURL).Style(s.FontSize(11), s.TextColor(tok.Muted), s.SingleLine(true))
 						}
 					})
 				})
@@ -326,7 +329,7 @@ func (a *AppState) destinationPanel(collect bool) {
 							}
 						}).Children(func() {
 							RenderSymbol("folder", 14, tok.Text2, "")
-							ui.Text(label).Style(s.FontSize(12), s.NoWrap(true), s.Ellipsis("…"))
+							ui.Text(label).Style(s.FontSize(12), s.SingleLine(true))
 						})
 					}
 				})
@@ -342,7 +345,7 @@ func (a *AppState) destinationPanel(collect bool) {
 					return "新建 " + dir
 				}
 				return a.modalFolder.Get()
-			}).Style(s.Grow(1), s.FontSize(12), s.TextColor(tok.Text2), s.NoWrap(true), s.Ellipsis("…"))
+			}).Style(s.Grow(1), s.FontSize(12), s.TextColor(tok.Text2), s.SingleLine(true))
 			a.action("取消", "", a.closeDialog)
 			ui.PrimaryButton(confirm).Disabled(func() bool { return collect && a.collectBusy.Get() }).OnClick(a.confirmDestination)
 		})

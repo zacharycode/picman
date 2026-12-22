@@ -65,6 +65,7 @@ func TestPicmanV2FullUserFlowHeadless(t *testing.T) {
 	tester.Advance(32 * time.Millisecond)
 	app.ToggleFavoriteSelected()
 	app.AddTagToSelected("⭐ 设计")
+	app.AddTagToSelected("品牌色")
 	app.noteDraft.Set("首页主视觉")
 	app.CommitNotePrimary()
 	tester.Advance(32 * time.Millisecond)
@@ -98,7 +99,8 @@ func TestPicmanV2FullUserFlowHeadless(t *testing.T) {
 		t.Fatalf("expected lightbox closed and returned to 0 within 190ms, prog=%v", app.lightbox.prog.Peek())
 	}
 
-	// 4. Filter popover & Chinese search
+	// 4. Filter popover, Chinese note search, and Pinyin search on tags (initials and
+	// full Pinyin). Notes are searched as text but not by Pinyin.
 	app.filterOpen.Set(true)
 	tester.Advance(32 * time.Millisecond)
 	app.searchQuery.Set("主视觉")
@@ -106,8 +108,64 @@ func TestPicmanV2FullUserFlowHeadless(t *testing.T) {
 	if len(app.visibleIdx) != 1 {
 		t.Fatalf("expected 1 asset matching Chinese note '主视觉', got %d", len(app.visibleIdx))
 	}
+	for q, want := range map[string]int{"pps": 1, "pinpai": 1, "pinpaise": 1, "ppx": 0} {
+		app.searchQuery.Set(q)
+		tester.Advance(32 * time.Millisecond)
+		if len(app.visibleIdx) != want {
+			t.Fatalf("Pinyin search %q on tag 品牌色: expected %d, got %d", q, want, len(app.visibleIdx))
+		}
+	}
+	app.searchQuery.Set("syzsj")
+	tester.Advance(32 * time.Millisecond)
+	if len(app.visibleIdx) != 0 {
+		t.Fatalf("note text must not be matched by Pinyin initials, got %d", len(app.visibleIdx))
+	}
 	app.searchQuery.Set("")
 	app.filterOpen.Set(false)
+	tester.Advance(32 * time.Millisecond)
+
+	// 4b. P1 Smart Untagged view, Multi-Select Batch Tagging, Folder Pinning, and Drag-to-Sidebar move
+	app.navSection.Set(NavUntagged)
+	tester.Advance(32 * time.Millisecond)
+	if len(app.visibleIdx) != 1 {
+		t.Fatalf("expected 1 untagged asset, got %d", len(app.visibleIdx))
+	}
+	app.navSection.Set(NavLibrary)
+	tester.Advance(32 * time.Millisecond)
+	app.SelectAllVisible()
+	tester.Advance(32 * time.Millisecond)
+	app.AddTagToSelected("批量标签")
+	tester.Advance(32 * time.Millisecond)
+	app.navSection.Set(NavUntagged)
+	tester.Advance(32 * time.Millisecond)
+	if len(app.visibleIdx) != 0 {
+		t.Fatalf("expected 0 untagged assets after batch tag, got %d", len(app.visibleIdx))
+	}
+	app.navSection.Set(NavLibrary)
+	tester.Advance(32 * time.Millisecond)
+	app.SelectAllVisible()
+	app.RemoveTagFromSelected("批量标签")
+	tester.Advance(32 * time.Millisecond)
+
+	// Pin /Photos to top of folder list
+	app.TogglePinFolder("/Photos")
+	tester.Advance(32 * time.Millisecond)
+	if !app.catalog.IsPinnedFolder("/Photos") || app.catalog.Folders[1].Path != "/Photos" {
+		t.Fatalf("expected /Photos pinned to top after '/', got %+v", app.catalog.Folders)
+	}
+	app.TogglePinFolder("/Photos")
+
+	// ⌘K Command Palette fuzzy pinyin match ("pbl" -> "瀑布流视图")
+	app.OpenCommandPalette()
+	tester.Advance(32 * time.Millisecond)
+	app.paletteQuery.Set("pbl")
+	tester.Advance(32 * time.Millisecond)
+	app.runSelectedPaletteCommand()
+	tester.Advance(32 * time.Millisecond)
+	if app.paletteOpen.Peek() || app.viewMode.Peek() != ViewMasonry {
+		t.Fatalf("expected ⌘K 'pbl' to switch to ViewMasonry, open=%v mode=%s", app.paletteOpen.Peek(), app.viewMode.Peek())
+	}
+	app.SetViewMode(ViewAdaptive)
 	tester.Advance(32 * time.Millisecond)
 
 	// 5. Move to Trash -> Restore back to library

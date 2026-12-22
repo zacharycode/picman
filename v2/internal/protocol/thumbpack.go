@@ -17,10 +17,14 @@ import (
 const (
 	packURIPrefix = "pack://"
 	packIdxMagic  = "PMTP"
-	packIdxVer    = uint32(1)
+	// packIdxVer 2: thumbnails are JPEG/PNG. A pack of another version (v1 held
+	// HEIC thumbnails, slow to decode) is deleted on open and regenerated.
+	packIdxVer = uint32(2)
 
-	// DefaultThumbCacheMaxBytes is the automatic LRU cap (512 MB ≈ 45,000-60,000 Retina HEIC thumbnails).
-	DefaultThumbCacheMaxBytes int64 = 512 * 1024 * 1024
+	// DefaultThumbCacheMaxBytes is the default for an explicit PruneToLimit call.
+	// The app never prunes automatically: every asset keeps its thumbnail
+	// (~70-130 KB each, ~1-1.5 GB per 10,000 images).
+	DefaultThumbCacheMaxBytes int64 = 2 * 1024 * 1024 * 1024
 )
 
 // PackThumbURI builds a catalog thumbnail URI referencing a blob inside thumbs.pack.
@@ -53,7 +57,7 @@ type packEntry struct {
 	lastAccess atomic.Int64
 }
 
-// ThumbPack stores all Retina HEIC thumbnails in a single append-only packfile
+// ThumbPack stores all Retina thumbnails in a single append-only packfile
 // (.picman/cache/thumbnails/thumbs.pack) with a compact atomic binary index (thumbs.idx).
 // Benefits on Apple Silicon / APFS:
 //   - Zero 4KB APFS block alignment waste and zero 25k inode/dir-scan overhead.
@@ -141,6 +145,10 @@ func (tp *ThumbPack) loadExisting() {
 		return
 	}
 	if string(data[:4]) != packIdxMagic || binary.LittleEndian.Uint32(data[4:8]) != packIdxVer {
+		// Another format: start over rather than append behind dead bytes. The
+		// catalog sees its thumbnails missing and regenerates them.
+		_ = os.Remove(tp.packPath)
+		_ = os.Remove(tp.idxPath)
 		return
 	}
 	count := int(binary.LittleEndian.Uint32(data[8:12]))
@@ -245,7 +253,7 @@ func (tp *ThumbPack) Has(key string) bool {
 	return ok
 }
 
-// Read fetches encoded HEIC bytes via a single concurrent POSIX pread(2) syscall.
+// Read fetches encoded thumbnail bytes via a single concurrent POSIX pread(2) syscall.
 func (tp *ThumbPack) Read(key string) ([]byte, ThumbPackMeta, bool) {
 	tp.mu.RLock()
 	ent, ok := tp.entries[key]
@@ -272,7 +280,7 @@ func (tp *ThumbPack) Read(key string) ([]byte, ThumbPackMeta, bool) {
 	return buf, meta, true
 }
 
-// Put appends an encoded HEIC thumbnail blob into thumbs.pack and updates the index.
+// Put appends an encoded thumbnail blob into thumbs.pack and updates the index.
 func (tp *ThumbPack) Put(key string, data []byte, width, height uint32) error {
 	if key == "" || len(data) == 0 || len(key) > 255 {
 		return errors.New("invalid pack entry")

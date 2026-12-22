@@ -71,6 +71,12 @@ type LightboxState struct {
 	currentAssetH int
 	lastDir       int // +1 forward, -1 backward
 
+	// Cross-fade on prev/next: the image being left, where it was drawn (stage
+	// coordinates) and when the step happened.
+	prevBmp  *ui.Bitmap
+	prevRect ui.Rect
+	swapAt   time.Time
+
 	// Created inside View() to bind to window frame clock
 	prog   *ui.Animated // 0 = tile rect, 1 = centered studio stage
 	slideX *ui.Animated // horizontal slide offset on prev/next step
@@ -101,6 +107,11 @@ type LightboxState struct {
 	prewarmMu    sync.Mutex
 	prewarmTimer *time.Timer
 	prewarmPos   int
+
+	// Slideshow (see slideshow.go)
+	slideshow   *ui.Signal[bool]
+	slidePaused *ui.Signal[bool]
+	slideCancel func()
 }
 
 func NewLightboxState(app *AppState) *LightboxState {
@@ -111,6 +122,8 @@ func NewLightboxState(app *AppState) *LightboxState {
 		backdrop:      ui.NewSignal(lbBackdropAuto),
 		visPos:        ui.NewSignal(-1),
 		bmp:           ui.NewSignal[*ui.Bitmap](nil),
+		slideshow:     ui.NewSignal(false),
+		slidePaused:   ui.NewSignal(false),
 		lastFitScale:  1,
 		lastDir:       1,
 		cache:         make(map[string]*lbCacheEntry, lbMaxEntries),
@@ -157,12 +170,14 @@ func (l *LightboxState) ClearCache() {
 }
 
 func (l *LightboxState) InitAnimations() {
-	// Crisp 150ms EaseOut (zero rubbery overshoot): feels instant like Sooty / Quick Look at 120Hz.
+	// Open/close: the image glides from its tile to the stage and lands softly
+	// (motionStage on easeGlide, no overshoot). Steps, zoom and pan share the
+	// shorter motionShift so navigation stays quick.
 	l.prog = ui.NewAnimated(0, ui.Animation{
-		Duration: 150 * time.Millisecond,
-		Ease:     ui.EaseOut,
+		Duration: motionStage,
+		Ease:     easeGlide,
 	})
-	quick := ui.Animation{Duration: 110 * time.Millisecond, Ease: ui.EaseOut}
+	quick := ui.Animation{Duration: motionShift, Ease: easeGlide}
 	l.slideX = ui.NewAnimated(0, quick)
 	l.zoom = ui.NewAnimated(1, quick)
 	l.panX = ui.NewAnimated(0, quick)
@@ -243,6 +258,7 @@ func (l *LightboxState) Close() {
 	if !l.open.Peek() {
 		return
 	}
+	l.StopSlideshow()
 	pos := l.visPos.Peek()
 	l.app.gallery.ScrollToTile(pos)
 	if rect, ok := l.app.gallery.TileWindowRect(pos); ok {
@@ -266,6 +282,22 @@ func (l *LightboxState) Step(delta int) {
 	if next < 0 || next >= len(l.app.visibleIdx) {
 		return
 	}
+	l.stepTo(next)
+	if l.slideshow.Peek() {
+		l.scheduleSlide() // a manual step restarts the slideshow interval
+	}
+}
+
+// stepTo shows visible position next with a directional glide.
+func (l *LightboxState) stepTo(next int) {
+	delta := next - l.visPos.Peek()
+	if delta != 0 && l.open.Peek() {
+		if cur := l.bmp.Peek(); cur != nil && l.stageRect.W > 0 {
+			l.prevBmp = cur
+			l.prevRect = ui.Rect{X: l.stageRect.X, Y: l.stageRect.Y - TopBarHeight, W: l.stageRect.W, H: l.stageRect.H}
+			l.swapAt = time.Now()
+		}
+	}
 	if delta > 0 {
 		l.lastDir = 1
 	} else if delta < 0 {
@@ -278,12 +310,13 @@ func (l *LightboxState) Step(delta int) {
 		l.srcRect = rect
 	}
 	if l.zoom != nil {
-		// Subtle 28px directional glide-in (110ms EaseOut) for continuous Sooty-like swipe feel
+		// Restrained step: the previous image fades out while the next one glides
+		// 14 px into place and fades in (see the stage's cross-fade).
 		if l.slideX != nil {
 			if delta > 0 {
-				l.slideX.Jump(28)
+				l.slideX.Jump(14)
 			} else {
-				l.slideX.Jump(-28)
+				l.slideX.Jump(-14)
 			}
 			l.slideX.Set(0)
 		}
@@ -766,15 +799,38 @@ func (l *LightboxState) Render() {
 								}
 								p.Shadow(cur, corner, 0, 12*t, 34*t, 0, s.RGBA(0, 0, 0, shadowAlpha*t))
 
+								// Step cross-fade: the previous image fades out in place while the
+								// new one fades in (and glides via slideX). Reduced motion cuts.
+								inA := float32(1)
+								if l.prevBmp != nil {
+									age := time.Since(l.swapAt)
+									if age < motionShift && !p.ReduceMotion() && t >= 0.999 {
+										inA = easeFade(float32(age) / float32(motionShift))
+										pb := l.prevBmp
+										pr := l.prevRect
+										pw, ph := pb.Size()
+										p.Clip(pr, corner, func() {
+											p.ImageRegion(pb, ui.Rect{X: 0, Y: 0, W: float32(pw), H: float32(ph)}, pr, ui.ImageOptions{Tint: s.RGBA(255, 255, 255, 1-inA)})
+										})
+										p.AnimationFrame()
+									} else {
+										l.prevBmp = nil
+									}
+								}
 								p.Clip(cur, corner, func() {
 									if l.backdrop.Peek() == lbBackdropCheck {
 										drawCheckerboard(p, cur, darkStudio)
 									}
 									if bmp != nil {
 										bw, bh := bmp.Size()
-										p.ImageRegion(bmp, ui.Rect{X: 0, Y: 0, W: float32(bw), H: float32(bh)}, cur)
+										src := ui.Rect{X: 0, Y: 0, W: float32(bw), H: float32(bh)}
+										if inA < 0.999 {
+											p.ImageRegion(bmp, src, cur, ui.ImageOptions{Tint: s.RGBA(255, 255, 255, inA)})
+										} else {
+											p.ImageRegion(bmp, src, cur)
+										}
 									} else {
-										p.Fill(cur, s.RGBA(120, 125, 135, 0.16), 0)
+										p.Fill(cur, s.RGBA(120, 125, 135, 0.16*inA), 0)
 									}
 								})
 								// Delicate 1px hairline around image edge so pure-white UI shots stand out cleanly on light canvas!
@@ -1178,6 +1234,19 @@ func (l *LightboxState) renderFloatingStageControls() {
 							Children(func() {
 								ui.Text("1:1").Style(s.FontSize(11), s.FontWeight(s.Weight(600)), s.TextColor(iconCol))
 							})
+
+						ui.Box().Style(s.Width(1), s.Height(15), s.Margin(0, 4), s.Background(sepCol))
+
+						// Slideshow
+						ui.DynamicOn(func() bool { return l.slideshow.Get() && !l.slidePaused.Get() }, func(playing bool) {
+							if playing {
+								pillBtn("暂停幻灯片 (空格)", "Pause", l.ToggleSlidePause)
+							} else if l.slideshow.Peek() {
+								pillBtn("继续幻灯片 (空格)", "Play", l.ToggleSlidePause)
+							} else {
+								pillBtn("播放幻灯片 (P)", "Play", l.StartSlideshow)
+							}
+						})
 
 						ui.Box().Style(s.Width(1), s.Height(15), s.Margin(0, 4), s.Background(sepCol))
 

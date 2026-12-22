@@ -104,7 +104,7 @@ func (a *AppState) saveCatalog(c *library.Catalog) {
 				}
 				a.indexBusy.Set(false)
 				if err != nil {
-					a.Toast("索引写入失败：" + err.Error())
+					a.ToastError("索引写入", err)
 				}
 				if a.activeModal.Peek() == ModalSettings {
 					a.RefreshCacheStats()
@@ -124,7 +124,7 @@ func (a *AppState) clearIndex() {
 	err := os.Remove(protocol.CatalogPath(a.catalog.Root))
 	a.saveMu.Unlock()
 	if err != nil && !os.IsNotExist(err) {
-		a.Toast(err.Error())
+		a.ToastError("清理目录索引", err)
 		return
 	}
 	a.refreshCacheStats(true)
@@ -136,7 +136,7 @@ func (a *AppState) clearCache() {
 		return
 	}
 	if err := imaging.ClearCache(a.catalog.Root); err != nil {
-		a.Toast(err.Error())
+		a.ToastError("清理缩略图缓存", err)
 		return
 	}
 	for i := range a.catalog.Assets {
@@ -169,6 +169,7 @@ func (a *AppState) openedLibrary() {
 	// Zero-interruption Sooty style: never block the user with an initial modal prompt;
 	// silently prioritize viewport tiles and generate HEIC thumbnails in the background.
 	a.autoThumbnails()
+	a.scheduleTextIndex()
 }
 func (a *AppState) afterScan() {
 	for id := range a.failures {
@@ -180,6 +181,7 @@ func (a *AppState) afterScan() {
 	if a.watchEnabled && a.activeModal.Peek() != ModalPrompt {
 		a.autoThumbnails()
 	}
+	a.scheduleTextIndex()
 }
 func (a *AppState) selectFolders(all bool) {
 	clear(a.checkedFolders)
@@ -332,8 +334,10 @@ func (a *AppState) generate(folders map[string]bool, overwrite, retry, automatic
 	go func() {
 		wg.Wait()
 		_ = protocol.OpenThumbPack(root).FlushIndex()
-		// Automatic LRU compaction if packfile exceeds 512 MB cap!
-		imaging.PruneCacheToLimit(root, protocol.DefaultThumbCacheMaxBytes)
+		// No automatic size cap: thumbnails are part of the library (as with
+		// Eagle or Lightroom previews). Trimming them made the catalog point at
+		// deleted entries, so those tiles fell back to decoding originals (10-50x
+		// slower) and were regenerated on the next open, only to be trimmed again.
 		close(results)
 	}()
 	go func() {
@@ -413,6 +417,7 @@ func (a *AppState) applyThumbnails(batch []result) {
 			continue
 		}
 		delete(a.failures, r.ID)
+		a.texCache.SourceImproved(r.ID)
 		r.ThumbnailReady = true
 		r.ThumbnailPath = res.ThumbPath
 		if res.ThumbHash != "" {

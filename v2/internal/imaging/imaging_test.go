@@ -41,7 +41,7 @@ func TestThumbnailPackHEICThumbHashPruneRotateAndBatchResize(t *testing.T) {
 	defer protocol.CloseThumbPack(root)
 
 	imgPath := filepath.Join(root, "card.png")
-	writeTestPNG(t, imgPath, 600, 300)
+	writeTestPNG(t, imgPath, 2400, 1200) // large enough to need a real thumbnail
 
 	cat, err := library.ScanDirectory(root)
 	if err != nil || len(cat.Assets) != 1 {
@@ -52,7 +52,7 @@ func TestThumbnailPackHEICThumbHashPruneRotateAndBatchResize(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateOne: %v", err)
 	}
-	if ow != 600 || oh != 300 || tw != 384 || th != 192 {
+	if ow != 2400 || oh != 1200 || tw != 1440 || th != 720 { // short edge 720
 		t.Fatalf("unexpected dims orig=%dx%d thumb=%dx%d", ow, oh, tw, th)
 	}
 	if tb == 0 {
@@ -74,11 +74,11 @@ func TestThumbnailPackHEICThumbHashPruneRotateAndBatchResize(t *testing.T) {
 		t.Fatalf("expected pack:// URI, got %q", uri)
 	}
 	blob, meta, ok := protocol.OpenThumbPack(root).Read(packKey)
-	if !ok || len(blob) != int(tb) || meta.Width != 384 || meta.Height != 192 {
+	if !ok || len(blob) != int(tb) || meta.Width != 1440 || meta.Height != 720 {
 		t.Fatalf("ThumbPack.Read mismatch: ok=%v len=%d meta=%+v", ok, len(blob), meta)
 	}
-	decoded, err := darwin.DecodeImageData(blob, 384)
-	if err != nil || decoded.Bounds().Dx() != 384 || decoded.Bounds().Dy() != 192 {
+	decoded, err := darwin.DecodeImageData(blob, 1440)
+	if err != nil || decoded.Bounds().Dx() != 1440 || decoded.Bounds().Dy() != 720 {
 		t.Fatalf("DecodeImageData failed: err=%v bounds=%v", err, decoded.Bounds())
 	}
 
@@ -102,13 +102,13 @@ func TestThumbnailPackHEICThumbHashPruneRotateAndBatchResize(t *testing.T) {
 		t.Fatalf("expected LRU compaction to remove old entry, got %+v", pruned)
 	}
 
-	// Test RotateFile (600x300 -> 300x600)
+	// Test RotateFile (2400x1200 -> 1200x2400)
 	rw, rh, err := RotateFile(imgPath, 1)
 	if err != nil {
 		t.Fatalf("RotateFile: %v", err)
 	}
-	if rw != 300 || rh != 600 {
-		t.Fatalf("expected 300x600 after 90deg rotate, got %dx%d", rw, rh)
+	if rw != 1200 || rh != 2400 {
+		t.Fatalf("expected 1200x2400 after 90deg rotate, got %dx%d", rw, rh)
 	}
 
 	// Test Batch resize (maxEdge=200 -> 100x200)

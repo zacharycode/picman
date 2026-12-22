@@ -89,3 +89,51 @@ func TestFileFirstMutationsMoveRenameTrashRestore(t *testing.T) {
 		t.Fatalf("expected 2 assets after collect, got %d", len(cat.Assets))
 	}
 }
+
+func TestCollectWebImageMoveAndDiscard(t *testing.T) {
+	root := t.TempDir()
+	cat, err := ScanDirectory(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := WebSource{ImageURL: "https://img.example.com/a.png", PageURL: "https://example.com/post", PageTitle: "灵感帖"}
+	idx, created, err := cat.CollectWebImage([]byte("web-bytes"), "a.png", "/Inbox", src)
+	if err != nil || !created {
+		t.Fatalf("collect: created=%v err=%v", created, err)
+	}
+	fm, err := protocol.ReadFolderMetadata(filepath.Join(root, "Inbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := fm.Assets["a.png"]
+	if meta.SourceURL != src.ImageURL || string(meta.Extra["pageUrl"]) != `"https://example.com/post"` || string(meta.Extra["pageTitle"]) != `"灵感帖"` {
+		t.Fatalf("source metadata not stored: %+v", meta)
+	}
+	if again, created, err := cat.CollectWebImage([]byte("web-bytes"), "b.png", "/Inbox", src); err != nil || created || again != idx {
+		t.Fatalf("duplicate should return existing asset: idx=%d created=%v err=%v", again, created, err)
+	}
+
+	if _, err := cat.MoveAssets([]int{idx}, "/Refs"); err != nil {
+		t.Fatal(err)
+	}
+	moved := cat.FindIndexByID("Refs/a.png")
+	if moved < 0 {
+		t.Fatalf("moved asset not found: %+v", cat.Assets)
+	}
+	if fm, _ = protocol.ReadFolderMetadata(filepath.Join(root, "Refs")); fm.Assets["a.png"].SourceURL != src.ImageURL {
+		t.Fatal("metadata did not follow move")
+	}
+
+	if err := cat.DiscardAsset(moved); err != nil {
+		t.Fatal(err)
+	}
+	if len(cat.Assets) != 0 || cat.FindIndexByID("Refs/a.png") >= 0 {
+		t.Fatalf("asset still listed: %+v", cat.Assets)
+	}
+	if _, err := os.Stat(filepath.Join(root, "Refs", "a.png")); !os.IsNotExist(err) {
+		t.Fatalf("file not removed: %v", err)
+	}
+	if fm, _ = protocol.ReadFolderMetadata(filepath.Join(root, "Refs")); len(fm.Assets) != 0 {
+		t.Fatalf("sidecar entry left behind: %+v", fm.Assets)
+	}
+}

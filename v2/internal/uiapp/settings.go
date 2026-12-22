@@ -55,7 +55,7 @@ func (a *AppState) settingsRow(title, subtitle string, divider bool, control fun
 		).
 		Children(func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-				ui.Text(title).Style(s.FontSize(12.5), s.FontWeight(s.Weight(500)), s.TextColor(tok.TextStrong), s.NoWrap(true), s.Ellipsis("…"))
+				ui.Text(title).Style(s.FontSize(12.5), s.FontWeight(s.Weight(500)), s.TextColor(tok.TextStrong), s.SingleLine(true))
 				if subtitle != "" {
 					ui.Text(subtitle).Style(s.FontSize(11), s.TextColor(tok.Muted), s.Width(s.Fill))
 				}
@@ -145,6 +145,7 @@ func (a *AppState) renderSettingsDrawer() {
 
 						navItem("general", "slider.horizontal.3", "通用")
 						navItem("library", "FolderOpen", "资源库")
+						navItem("record", "Video", "录屏")
 						navItem("about", "ScanText", "识别与关于")
 
 						ui.Spacer()
@@ -169,6 +170,8 @@ func (a *AppState) renderSettingsDrawer() {
 								switch a.settingsTab.Get() {
 								case "library":
 									return "资源库与缓存"
+								case "record":
+									return "录屏"
 								case "about":
 									return "文字识别与关于"
 								default:
@@ -186,6 +189,8 @@ func (a *AppState) renderSettingsDrawer() {
 								switch a.settingsTab.Get() {
 								case "library":
 									a.renderSettingsLibraryTab()
+								case "record":
+									a.renderSettingsRecordTab()
 								case "about":
 									a.renderSettingsAboutTab()
 								default:
@@ -240,6 +245,20 @@ func (a *AppState) renderSettingsGeneralTab() {
 			ui.Checkbox(a.collector, "").Label("启用图片采集")
 		})
 
+		webFolder := ui.NewSignal(a.webFolder())
+		ui.Watch(webFolder.Get, func(now, _ string) {
+			if now != "" && now != a.prefs.WebCollectFolder {
+				a.prefs.WebCollectFolder = now
+				a.ScheduleSavePrefs()
+			}
+		})
+		a.settingsRow("浏览器默认保存到", "Chrome / Edge 扩展采集的图片直接存进这里，存完可在网页上改文件夹或撤销", true, func() {
+			ui.Select(webFolder, a.webFolderOptions()).Style(s.Width(150), s.Height(28))
+		})
+		a.settingsRow("浏览器扩展", a.bridgeStatusText(), true, func() {
+			a.action("导出扩展…", "", a.exportExtension)
+		})
+
 		a.settingsRow("方向键切图", "在画廊网格中切换选中素材的方向", true, func() {
 			ui.Select(a.axis, []string{"左右键", "上下键"}).Style(s.Width(112), s.Height(28))
 		})
@@ -260,7 +279,7 @@ func (a *AppState) renderSettingsGeneralTab() {
 		})
 	})
 
-	ui.Text("快捷键：⌘F 搜索 · Space 预览 · ⌘\\ 侧边栏 · ⌘I 信息栏 · ⌘±/0 缩放密度").
+	ui.Text("快捷键：⌘K 命令面板 · ⌘F 搜索 · Space 预览 · ⌘\\ 侧边栏 · ⌘I 信息栏 · ⌘±/0 缩放").
 		Style(s.FontSize(11), s.TextColor(tok.Muted), s.Padding(0, 2))
 }
 
@@ -318,7 +337,7 @@ func (a *AppState) renderSettingsLibraryTab() {
 					}
 					return fmt.Sprint(m.ready)
 				})
-				statCell("HEIC 缓存占用", func(m cacheMetrics) string { return FormatKB(m.disk) })
+				statCell("缩略图缓存占用", func(m cacheMetrics) string { return FormatKB(m.disk) })
 				statCell("原图总大小", func(m cacheMetrics) string { return FormatKB(m.source) })
 			})
 
@@ -350,7 +369,7 @@ func (a *AppState) renderSettingsLibraryTab() {
 						for _, r := range a.catalog.Assets {
 							if msg, ok := a.failures[r.ID]; ok {
 								src := r.SourcePath
-								ui.Text(r.RelativePath+" · "+msg).Tooltip(msg).Style(s.Width(s.Fill), s.FontSize(11), s.TextColor(tok.Danger), s.Cursor(s.CursorPointer), s.NoWrap(true), s.Ellipsis("…")).OnClick(func() { _ = darwin.RevealInFinder(src) })
+								ui.Text(r.RelativePath+" · "+msg).Tooltip(msg).Style(s.Width(s.Fill), s.FontSize(11), s.TextColor(tok.Danger), s.Cursor(s.CursorPointer), s.SingleLine(true)).OnClick(func() { _ = darwin.RevealInFinder(src) })
 							}
 						}
 					})
@@ -360,7 +379,7 @@ func (a *AppState) renderSettingsLibraryTab() {
 
 		// Concise maintenance actions
 		ui.Column().Style(s.Width(s.Fill), s.Padding(10, 14), s.Gap(8)).Children(func() {
-			ui.Text("采用 Apple 硬件 HEIC 单容器缓存（上限 512 MB），打开资源库时后台自动维护。").Style(s.FontSize(11), s.TextColor(tok.Muted), s.Width(s.Fill))
+			ui.Text("缩略图为 JPEG（短边 720px，解码快），存放在资源库的 .picman 文件夹中，不设上限，每 1 万张约 1–1.5 GB，打开资源库时后台自动维护。").Style(s.FontSize(11), s.TextColor(tok.Muted), s.Width(s.Fill))
 			ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 				ui.Show(a.thumbRunning, func() {
 					a.action("停止生成", "X", a.CancelThumbnailGeneration).Style(s.Width(0), s.Grow(1), s.Height(28))
@@ -379,18 +398,20 @@ func (a *AppState) renderSettingsAboutTab() {
 	tok := a.tokens()
 
 	a.settingsGroup("文字识别 (OCR)", func() {
-		a.settingsRow("识别语言", "默认使用 Apple Vision 本机离线识别", true, func() {
-			ui.Select(a.ocrLanguage, []string{"简体中文", "繁体中文", "英文", "日文", "韩文"}).Style(s.Width(116), s.Height(28))
-		})
-
-		a.settingsRow("使用 OCR.space 在线识别", "开启后将当前图片发送至 OCR.space 云端接口", false, func() {
+		a.renderTextIndexSettings()
+		a.settingsRow("在线补充识别 (OCR.space)", "默认优先使用 Apple Vision 本机离线识别；配置后可在单图识别弹窗中手动切换补充，不会自动上传图片", true, func() {
 			ui.Checkbox(a.cloudOCR, "").Label("使用 OCR.space 在线识别")
 		})
 
-		// Only reveal API Key field when Cloud OCR is actually enabled!
-		ui.Show(a.cloudOCR, func() {
-			ui.Box().Style(s.Width(s.Fill), s.Padding(0, 14, 12, 14)).Children(func() {
+		// Show API Key & language neatly when configured/enabled as per-image fallback
+		ui.Show(func() bool { return a.cloudOCR.Get() || strings.TrimSpace(a.ocrKey.Get()) != "" }, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(10, 14, 12, 14), s.Gap(8)).Children(func() {
 				ui.TextInput(a.ocrKey).Password(true).Placeholder("输入 OCR.space API Key").Label("OCR.space API Key").Style(s.Width(s.Fill), s.Height(29), s.FontSize(12))
+				line(func() {
+					ui.Text("在线识别语言").Style(s.FontSize(12), s.TextColor(tok.Text2))
+					ui.Spacer()
+					ui.Select(a.ocrLanguage, []string{"简体中文", "繁体中文", "英文", "日文", "韩文"}).Style(s.Width(116), s.Height(28))
+				})
 			})
 		})
 	})
@@ -407,7 +428,7 @@ func (a *AppState) renderSettingsAboutTab() {
 				a.action("检查更新", "RefreshCw", a.CheckUpdates).Style(s.Width(0), s.Grow(1), s.Height(28)).Disabled(a.updateBusy)
 				a.action("发布页面", "Download", func() {
 					if err := mygo.Shell.OpenExternal(releasePage); err != nil {
-						a.Toast(err.Error())
+						a.ToastError("打开发布页面", err)
 					}
 				}).Style(s.Width(0), s.Grow(1), s.Height(28))
 				a.action("配置文件", "FolderOpen", func() {
@@ -449,7 +470,7 @@ func (a *AppState) folderChecks(height float32) {
 						}
 					})
 					ui.Effect(func() { _ = a.folderRev.Get(); check.Repaint() })
-					ui.Text(f.Path).Style(s.FontSize(12), s.Grow(1), s.NoWrap(true), s.Ellipsis("…"))
+					ui.Text(f.Path).Style(s.FontSize(12), s.Grow(1), s.SingleLine(true))
 					ui.Text(fmt.Sprint(f.Count)).Style(s.FontSize(11), s.TextColor(tok.Muted))
 				})
 			}

@@ -7,7 +7,7 @@
 - 同步所有用户素材文件和普通子目录。
 - 同步根目录 `.picman/settings.json`。
 - 同步任意素材文件夹中的 `.picman.folder.json`。
-- 不同步 `.picman/cache/**`；每台设备自行生成索引和缩略图。
+- 不同步 `.picman/cache/**`；每台设备自行生成索引和缩略图。其中 `.picman/cache/text-index.jsonl` 是图片文字识别（OCR）索引：首行为 `{"version":1,"engine":"…"}`，其后每行一张图片 `{"path","bytes","mtimeNs","text"}`；文件大小或修改时间不符、或识别引擎变化时，客户端会重新识别，删除它只会触发重建。
 - `.picman/trash/**` 是当前资源库级回收站。启用 Dropbox 时它会跟随资源库同步，客户端不得把其中内容当作可见素材扫描。
 
 ## 资源库设置
@@ -41,6 +41,8 @@
   }
 }
 ```
+
+`rating` 为可选的 1–5 星评分，缺省或 0 表示未评分（原生版新增，旧版按未知字段保留）。
 
 重命名或移动素材时，客户端必须同时迁移对应条目。未知字段必须原样保留。对应 Schema：`schemas/folder-metadata.v1.schema.json`。
 

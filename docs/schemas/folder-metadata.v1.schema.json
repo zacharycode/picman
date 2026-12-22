@@ -19,7 +19,8 @@
             "uniqueItems": true
           },
           "sourceUrl": { "type": "string" },
-          "capturedAt": { "type": "string" }
+          "capturedAt": { "type": "string" },
+          "rating": { "type": "integer", "minimum": 0, "maximum": 5 }
         },
         "additionalProperties": true
       }
