@@ -73,6 +73,7 @@ final class NativeRecorder: NSObject, Recorder, SCStreamOutput, SCStreamDelegate
     private var picker: AnyObject?
     private var areaFrame: AnyObject?
     private var indicator: AnyObject?
+    private var controlBar: AnyObject?
     private var monitor: DispatchSourceTimer?
     private var lowDiskWarned = false
 
@@ -289,12 +290,21 @@ final class NativeRecorder: NSObject, Recorder, SCStreamOutput, SCStreamDelegate
             onPause: { [weak self] paused in try? self?.setPaused(paused: paused) },
             onStop: { [weak self] in try? self?.stop() })
         self.indicator = indicator
-        rlog("indicator made; frame window=\((areaFrame as? AreaFrame)?.window.windowNumber ?? 0) indicator window=\(String(describing: indicator.windowNumber))")
+        let bar = ControlBar(
+            display: id, area: global,
+            elapsed: { [weak self] in self?.elapsed() ?? 0 },
+            paused: { [weak self] in self?.currentState == .paused },
+            onPause: { [weak self] paused in try? self?.setPaused(paused: paused) },
+            onStop: { [weak self] in try? self?.stop() },
+            onDiscard: { [weak self] in self?.discardRecording() })
+        controlBar = bar
+        rlog("indicator made; frame window=\((areaFrame as? AreaFrame)?.window.windowNumber ?? 0) indicator window=\(String(describing: indicator.windowNumber)) bar window=\(bar.windowNumber)")
+        logOwnWindows()
         var excluded = Set<CGWindowID>()
         // Window numbers are Ints, and not always window server IDs: the menu
         // bar item's is 4294967296 on macOS 26. CGWindowID(n) traps on such a
         // number and ended the app at every start: keep only those that fit.
-        for n in [(areaFrame as? AreaFrame)?.window.windowNumber, indicator.windowNumber] {
+        for n in [(areaFrame as? AreaFrame)?.window.windowNumber, indicator.windowNumber, bar.windowNumber] {
             if let n, let id = CGWindowID(exactly: n) { excluded.insert(id) }
         }
 
@@ -348,7 +358,12 @@ final class NativeRecorder: NSObject, Recorder, SCStreamOutput, SCStreamDelegate
                 setState(.recording)
                 startMonitoring()
             } catch {
-                failStart(friendly(error))
+                let message = friendly(error)
+                if ProcessInfo.processInfo.environment["PICMAN_SCREENREC_SKIP_PREFLIGHT"] == "1" {
+                    // Development: leave the controls up a moment to look at.
+                    try? await Task.sleep(nanoseconds: 4_000_000_000)
+                }
+                failStart(message)
             }
         }
     }
@@ -425,6 +440,7 @@ final class NativeRecorder: NSObject, Recorder, SCStreamOutput, SCStreamDelegate
         }
         setState(paused ? .paused : .recording)
         (indicator as? RecordingIndicator)?.refresh()
+        (controlBar as? ControlBar)?.refresh()
     }
 
     @MainActor func stop() throws {
@@ -529,6 +545,7 @@ final class NativeRecorder: NSObject, Recorder, SCStreamOutput, SCStreamDelegate
         let now = hostNow()
         setState(.finishing)
         (indicator as? RecordingIndicator)?.showFinishing()
+        (controlBar as? ControlBar)?.showFinishing()
         (areaFrame as? AreaFrame)?.close()
         areaFrame = nil
         stopMonitoring()
@@ -594,7 +611,55 @@ final class NativeRecorder: NSObject, Recorder, SCStreamOutput, SCStreamDelegate
         areaFrame = nil
         (indicator as? RecordingIndicator)?.close()
         indicator = nil
+        (controlBar as? ControlBar)?.close()
+        controlBar = nil
         stopMonitoring()
+    }
+
+    /// Our windows on screen as the window server lists them: what the
+    /// capture can see of Picman, logged at each start.
+    private func logOwnWindows() {
+        let pid = getpid()
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return }
+        let ours = list.filter { ($0[kCGWindowOwnerPID as String] as? Int32) == pid }
+            .map { "\($0[kCGWindowNumber as String] ?? "?")@\($0[kCGWindowLayer as String] ?? "?")" }
+        rlog("own windows on screen: \(ours)")
+    }
+
+    /// Ends the recording and throws it away: the 放弃 of the control bar.
+    @MainActor private func discardRecording() {
+        let s = currentState
+        guard s == .recording || s == .paused, let writer = currentWriter else { return }
+        rlog("discarding")
+        setState(.finishing)
+        stopMonitoring()
+        let stream = self.stream
+        self.stream = nil
+        var done = false
+        let drop = { [self] in
+            guard !done else { return }
+            done = true
+            media.async {
+                writer.discard()
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self.tearDownUI()
+                        self.lock.withLock {
+                            self.liveWriter = nil
+                            self.started = .invalid
+                        }
+                        self.setState(.idle, emitEvent: false)
+                        self.emit(.eventCancelled, state: .idle, path: "", message: "已放弃本次录制")
+                    }
+                }
+            }
+        }
+        if let stream {
+            stream.stopCapture { _ in DispatchQueue.main.async { drop() } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { drop() }
+        } else {
+            drop()
+        }
     }
 
     // MARK: Watching the machine

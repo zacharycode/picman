@@ -329,6 +329,19 @@ final class SegmentWriter: @unchecked Sendable {
         closeFiles()
     }
 
+    /// Throws the recording away: stops every part and deletes its file.
+    /// Call on `queue`.
+    func discard() {
+        stopAt = .positiveInfinity
+        stopSyncTimer()
+        for part in parts where part.writer.status == .writing {
+            part.writer.cancelWriting()
+        }
+        current = nil
+        closeFiles()
+        for url in paths { try? FileManager.default.removeItem(at: url) }
+    }
+
     private func assemble(done: @escaping (Outcome) -> Void) {
         let fm = FileManager.default
         // Parts that finished normally, and failed ones that still hold video.

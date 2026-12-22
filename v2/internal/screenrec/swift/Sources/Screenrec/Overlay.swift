@@ -114,6 +114,7 @@ final class AreaPicker {
         // that window's sendEvent, with freed objects: a crash. Hide them now;
         // close, free them and go on once the event has been handled.
         for window in windows { window.orderOut(nil) }
+        rlog("picker windows hidden: \(windows.map { "\($0.windowNumber) visible=\($0.isVisible)" })")
         for view in views { view.detach() }
         let windows = self.windows, views = self.views
         self.windows = []

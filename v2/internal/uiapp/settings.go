@@ -72,9 +72,17 @@ func (a *AppState) renderSettingsDrawer() {
 		tok := a.tokens()
 		ui.Row().
 			Label("设置面板").
+			// Follows the window: roomy enough to scan many options at a
+			// glance, and never a cramped box on a large display.
 			Style(
-				s.Width(580),
-				s.Height(436),
+				s.Width(func() s.Length {
+					return s.Px(min(max(a.ctx.Size().Get().Width-160, 760), 1100))
+				}),
+				s.Height(func() s.Length {
+					return s.Px(min(max(a.ctx.Size().Get().Height-110, 520), 860))
+				}),
+				s.MaxWidth(func() s.Length { return s.Px(a.ctx.Size().Get().Width - 24) }),
+				s.MaxHeight(func() s.Length { return s.Px(a.ctx.Size().Get().Height - 24) }),
 				s.Radius(12),
 				s.Background(tok.Bg),
 				s.BorderWidth(1),
@@ -87,17 +95,17 @@ func (a *AppState) renderSettingsDrawer() {
 				// ── Left macOS Settings Navigation Sidebar ──
 				ui.Column().
 					Style(
-						s.Width(154),
+						s.Width(200),
 						s.Height(s.Fill),
 						s.NoShrink(true),
 						s.Background(tok.Sidebar),
 						s.BorderWidth(0, 1, 0, 0),
 						s.BorderColor(tok.Border),
-						s.Padding(14, 10, 14, 10),
+						s.Padding(18, 12, 14, 12),
 						s.Gap(3),
 					).
 					Children(func() {
-						ui.Text("偏好设置").Style(s.FontSize(13), s.FontWeight(s.Weight(600)), s.TextColor(tok.TextStrong), s.Padding(2, 8, 10, 8))
+						ui.Text("偏好设置").Style(s.FontSize(15), s.FontWeight(s.Weight(600)), s.TextColor(tok.TextStrong), s.Padding(2, 8, 14, 8))
 
 						navItem := func(id, icon, label string) {
 							isActive := func() bool { return a.settingsTab.Get() == id }
@@ -105,9 +113,9 @@ func (a *AppState) renderSettingsDrawer() {
 								Label("设置-"+label).
 								Style(
 									s.Width(s.Fill),
-									s.Height(30),
-									s.Padding(0, 9),
-									s.Gap(8),
+									s.Height(34),
+									s.Padding(0, 10),
+									s.Gap(9),
 									s.Radius(7),
 									s.Align(s.Center),
 									s.Cursor(s.CursorPointer),
@@ -122,7 +130,7 @@ func (a *AppState) renderSettingsDrawer() {
 								})).
 								OnClick(func() { a.settingsTab.Set(id) }).
 								Children(func() {
-									ic := ui.Box().Style(s.Width(14), s.Height(14), s.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
+									ic := ui.Box().Style(s.Width(15), s.Height(15), s.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
 										col := tok.Text2
 										if isActive() {
 											col = tok.TextStrong
@@ -130,7 +138,7 @@ func (a *AppState) renderSettingsDrawer() {
 										p.Icon(icons[icon], r, col)
 									})
 									ui.Effect(func() { _ = a.settingsTab.Get(); ic.Repaint() })
-									ui.Text(label).Style(s.FontSize(12.5), s.FontWeight(func() s.Weight {
+									ui.Text(label).Style(s.FontSize(13), s.FontWeight(func() s.Weight {
 										if isActive() {
 											return s.Weight(500)
 										}
@@ -159,9 +167,9 @@ func (a *AppState) renderSettingsDrawer() {
 					ui.Row().
 						Style(
 							s.Width(s.Fill),
-							s.Height(46),
+							s.Height(54),
 							s.NoShrink(true),
-							s.Padding(0, 14, 0, 20),
+							s.Padding(0, 16, 0, 28),
 							s.Align(s.Center),
 							s.BorderWidth(0, 0, 1, 0),
 							s.BorderColor(tok.Border),
@@ -178,14 +186,15 @@ func (a *AppState) renderSettingsDrawer() {
 								default:
 									return "通用"
 								}
-							}).Style(s.FontSize(13.5), s.FontWeight(s.Weight(600)), s.TextColor(tok.TextStrong))
+							}).Style(s.FontSize(16), s.FontWeight(s.Weight(600)), s.TextColor(tok.TextStrong))
 							ui.Spacer()
 							a.IconBtn("X", "", "关闭偏好设置", nil, a.closeDialog).Style(s.Width(24), s.Height(24), s.Radius(6))
 						})
 
 					// Scrollable tab content (fits cleanly without clutter)
 					ui.ScrollView().Style(s.Width(s.Fill), s.MinHeight(0), s.Grow(1)).Children(func() {
-						ui.Column().Style(s.Width(s.Fill), s.Padding(16, 20, 20, 20), s.Gap(16)).Children(func() {
+						// A readable column: rows stay scannable on a wide panel.
+						ui.Column().Style(s.Width(s.Fill), s.MaxWidth(780), s.Padding(20, 28, 28, 28), s.Gap(20)).Children(func() {
 							ui.Dynamic(func() {
 								switch a.settingsTab.Get() {
 								case "library":

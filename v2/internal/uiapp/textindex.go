@@ -40,6 +40,7 @@ type textIndexState struct {
 	textIdxWorkerGen uint64 // bumped for every worker started
 	textIdxReplan    bool
 	thumbsBusy       atomic.Bool // mirrors thumbRunning for the worker goroutine
+	textIdxForce     atomic.Bool // 立即识别: run now, on battery or hot (this session)
 	textIdxSaveEvery time.Duration
 }
 
@@ -152,6 +153,15 @@ func (a *AppState) ResumeTextIndex() {
 	a.scheduleTextIndex()
 }
 
+// ForceTextIndex runs the index now, on battery or hot, for this session.
+func (a *AppState) ForceTextIndex() {
+	a.textIdxForce.Store(true)
+	a.textIdxStatus.Set("")
+	if !a.textIdxRunning.Peek() {
+		a.scheduleTextIndex()
+	}
+}
+
 // ReindexAllText forgets every result and reads the whole library again.
 func (a *AppState) ReindexAllText() {
 	x := a.textIndex
@@ -216,28 +226,42 @@ func (a *AppState) textIndexWorker(ctx context.Context, x *library.TextIndex, to
 		post(true)
 	}()
 
-	// wait blocks while background work should not run; false means cancelled.
+	// wait blocks while background work should not run (on battery, in Low
+	// Power Mode, when hot), unless the user asked to go on now; false means
+	// cancelled. While thumbnails are being made it does not stop, which on a
+	// large library showed 0 for many minutes: it slows down instead, so the
+	// thumbnails keep the machine first and the count still moves.
 	wait := func() bool {
 		for {
 			reason := ""
-			if a.thumbsBusy.Load() {
-				reason = "等待缩略图生成完成"
-			} else if time.Since(lastCheck) > 10*time.Second || waiting != "" {
+			if !a.textIdxForce.Load() && (time.Since(lastCheck) > 10*time.Second || waiting != "") {
 				reason = darwin.BackgroundWorkPaused()
 				lastCheck = time.Now()
 			}
-			if reason != waiting {
-				waiting = reason
+			slow := reason == "" && a.thumbsBusy.Load()
+			status := reason
+			if slow {
+				status = "缩略图生成中，识别放慢"
+			}
+			if status != waiting {
+				waiting = status
 				post(false)
 				lastPost = time.Now()
 			}
 			if reason == "" {
+				if slow {
+					select {
+					case <-ctx.Done():
+						return false
+					case <-time.After(250 * time.Millisecond):
+					}
+				}
 				return true
 			}
 			select {
 			case <-ctx.Done():
 				return false
-			case <-time.After(5 * time.Second):
+			case <-time.After(2 * time.Second):
 			}
 		}
 	}
@@ -336,6 +360,12 @@ func (a *AppState) renderTextIndexSettings() {
 				})
 				ui.Show(a.textIdxPaused, func() {
 					a.action("继续识别", "Play", a.ResumeTextIndex).Style(s.Width(0), s.Grow(1), s.Height(28))
+				})
+				ui.Show(func() bool {
+					st := a.textIdxStatus.Get()
+					return st != "" && !strings.HasPrefix(st, "缩略图生成中") && !a.textIdxPaused.Get()
+				}, func() {
+					a.action("立即识别", "Play", a.ForceTextIndex).Tooltip("不等接通电源或降温，现在就开始识别（本次运行有效）").Style(s.Width(0), s.Grow(1), s.Height(28))
 				})
 				a.action("全部重新识别", "RefreshCw", a.ReindexAllText).Style(s.Width(0), s.Grow(1), s.Height(28))
 			})

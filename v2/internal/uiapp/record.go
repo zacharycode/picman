@@ -38,13 +38,11 @@ var (
 )
 
 type recorderState struct {
-	recOnce   sync.Once
-	recImpl   screenrec.Recorder
-	recErr    error
-	recCaps   screenrec.Caps
-	recState  *ui.Signal[screenrec.State]
-	recClock  *ui.Signal[string]
-	recTicker chan struct{}
+	recOnce  sync.Once
+	recImpl  screenrec.Recorder
+	recErr   error
+	recCaps  screenrec.Caps
+	recState *ui.Signal[screenrec.State]
 
 	recAccessReset *ui.Signal[bool] // the permission dialog's 重置授权 ran
 
@@ -91,7 +89,6 @@ func (a *AppState) initRecorder() {
 	}
 	a.recorderState = recorderState{
 		recState:       ui.NewSignal(screenrec.Idle),
-		recClock:       ui.NewSignal(""),
 		recAccessReset: ui.NewSignal(false),
 		recQuality:     ui.NewSignal(pick(recQualityLabels, recQualityValues, screenrec.Quality(p.Quality), 1)),
 		recSize:        ui.NewSignal(pick(recSizeLabels, recSizeValues, p.Resolution, 0)),
@@ -247,12 +244,6 @@ func (a *AppState) onRecordingEvent(e screenrec.Event) {
 	switch e.Kind {
 	case screenrec.EventState:
 		a.recState.Set(e.State)
-		switch e.State {
-		case screenrec.Recording:
-			a.startRecordingClock()
-		case screenrec.Starting:
-			a.recClock.Set("准备中")
-		}
 	case screenrec.EventSaved:
 		a.recordingEnded()
 		size := ""
@@ -277,6 +268,9 @@ func (a *AppState) onRecordingEvent(e screenrec.Event) {
 		a.Toast(msg)
 	case screenrec.EventCancelled:
 		a.recordingEnded()
+		if e.Message != "" {
+			a.recordNotice(e.Message)
+		}
 	case screenrec.EventWarning:
 		a.Toast(e.Message)
 	}
@@ -284,47 +278,6 @@ func (a *AppState) onRecordingEvent(e screenrec.Event) {
 
 func (a *AppState) recordingEnded() {
 	a.recState.Set(screenrec.Idle)
-	a.recClock.Set("")
-	if a.recTicker != nil {
-		close(a.recTicker)
-		a.recTicker = nil
-	}
-}
-
-// startRecordingClock updates the elapsed time and size shown in the top bar.
-func (a *AppState) startRecordingClock() {
-	if a.recTicker != nil {
-		return
-	}
-	stop := make(chan struct{})
-	a.recTicker = stop
-	r := a.recImpl
-	ctx := a.ctx
-	go func() {
-		t := time.NewTicker(500 * time.Millisecond)
-		defer t.Stop()
-		for {
-			st, err := r.Status()
-			if err == nil && ctx != nil {
-				label := formatClock(st.Elapsed)
-				if st.Bytes > 0 {
-					label += " · " + FormatBytes(st.Bytes)
-				}
-				ctx.Post(func() {
-					select {
-					case <-stop:
-					default:
-						a.recClock.Set(label)
-					}
-				})
-			}
-			select {
-			case <-stop:
-				return
-			case <-t.C:
-			}
-		}
-	}()
 }
 
 func formatClock(sec float64) string {
@@ -426,51 +379,18 @@ func (a *AppState) openRecordDir() {
 // starts a recording (right-click lists the screens), and while recording a
 // red pill with the time and size that stops it.
 func (a *AppState) renderRecordButton() {
-	ui.DynamicOn(func() bool {
-		st := a.recState.Get()
-		return st == screenrec.Starting || st == screenrec.Recording || st == screenrec.Paused || st == screenrec.Finishing
-	}, func(active bool) {
-		if !active {
-			a.IconBtn("Video", "录", "录屏 (⌘⇧R)：单击屏幕录整屏，拖动框选区域；右键可直接选屏幕", func() bool {
-				return a.recState.Get() == screenrec.Selecting
-			}, func() { a.ToggleRecording(0) }).Style(s.Width(26), s.Height(26), s.Radius(6)).ContextMenu(a.recordMenu)
-			return
+	// While recording, the controls are the floating bar (Swift ControlBar),
+	// which is never in the recording: the main window shows only that the
+	// button is on, and ⌘⇧R or a click still stops.
+	active := func() bool {
+		switch a.recState.Get() {
+		case screenrec.Selecting, screenrec.Starting, screenrec.Recording, screenrec.Paused, screenrec.Finishing:
+			return true
 		}
-		tok := a.tokens()
-		paused := func() bool { return a.recState.Get() == screenrec.Paused }
-		ui.Row().
-			Label("停止录屏").
-			Tooltip("单击停止并保存；右键暂停或继续").
-			Style(s.Height(24), s.Padding(0, 9), s.Gap(6), s.Radius(12), s.Align(s.Center), s.Cursor(s.CursorPointer),
-				s.Background(s.RGBA(239, 68, 68, 0.14)), s.Hover(s.Background(s.RGBA(239, 68, 68, 0.24))), hoverFade).
-			OnClick(a.StopRecording).
-			ContextMenu(func(m *ui.Menu) {
-				if paused() {
-					m.Item("继续录制").OnClick(func() { a.SetRecordingPaused(false) })
-				} else {
-					m.Item("暂停录制").OnClick(func() { a.SetRecordingPaused(true) })
-				}
-				m.Item("停止并保存").OnClick(a.StopRecording)
-			}).
-			Children(func() {
-				ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.NoShrink(true), s.Background(func() s.Color {
-					if paused() || a.recState.Get() == screenrec.Finishing {
-						return tok.Muted
-					}
-					return tok.Danger
-				}))
-				ui.Text(func() string {
-					switch a.recState.Get() {
-					case screenrec.Finishing:
-						return "保存中…"
-					case screenrec.Paused:
-						return "已暂停 " + a.recClock.Get()
-					}
-					return a.recClock.Get()
-				}).Style(s.FontSize(11.5), s.FontWeight(s.Weight(500)), s.FontFeatures("tnum"), s.TextColor(tok.Danger), s.SingleLine(true))
-				RenderSymbol("Square", 11, tok.Danger, "■")
-			})
-	})
+		return false
+	}
+	a.IconBtn("Video", "录", "录屏 (⌘⇧R)：单击屏幕录整屏，拖动框选区域；右键可直接选屏幕。录制时用浮动控制条暂停、停止或放弃", active,
+		func() { a.ToggleRecording(0) }).Style(s.Width(26), s.Height(26), s.Radius(6)).ContextMenu(a.recordMenu)
 }
 
 func (a *AppState) recordMenu(m *ui.Menu) {

@@ -22,7 +22,7 @@ func TestRecordingSettings(t *testing.T) {
 	defer v.Close()
 	v.Advance(50 * time.Millisecond)
 
-	if _, ok := v.Find("录屏 (⌘⇧R)：单击屏幕录整屏，拖动框选区域；右键可直接选屏幕"); !ok {
+	if _, ok := v.Find("录屏 (⌘⇧R)：单击屏幕录整屏，拖动框选区域；右键可直接选屏幕。录制时用浮动控制条暂停、停止或放弃"); !ok {
 		t.Fatal("no record button in the top bar")
 	}
 	a.OpenSettings()
