@@ -114,8 +114,8 @@ xattr -cr "$APP_DIR" 2>/dev/null || true
 SIGN_ID="${PICMAN_SIGN_IDENTITY:-}"
 if [[ -z "$SIGN_ID" ]]; then
   IDS="$(security find-identity -v -p codesigning 2>/dev/null || true)"
-  SIGN_ID="$(grep '"Developer ID Application:' <<<"$IDS" | head -1 | awk '{print $2}')"
-  [[ -n "$SIGN_ID" ]] || SIGN_ID="$(grep '"Apple Development:' <<<"$IDS" | head -1 | awk '{print $2}')"
+  SIGN_ID="$(awk '/"Developer ID Application:/ {print $2; exit}' <<<"$IDS")"
+  [[ -n "$SIGN_ID" ]] || SIGN_ID="$(awk '/"Apple Development:/ {print $2; exit}' <<<"$IDS")"
 fi
 if [[ -z "$SIGN_ID" || "$SIGN_ID" == "-" ]]; then
   echo "warning: ad-hoc signing: each build will need screen recording permission again" >&2
