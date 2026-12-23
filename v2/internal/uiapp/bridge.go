@@ -169,13 +169,37 @@ var (
 	errNoLibrary = codedErr{http.StatusConflict, "Picman 还没有打开资源库"}
 	errDisabled  = codedErr{http.StatusConflict, "Picman 的图片采集已关闭"}
 	errGone      = codedErr{http.StatusNotFound, "这张图片已不在资源库中"}
+
+	// errNeedFolder: no save folder chosen yet; the extension asks for one.
+	errNeedFolder = codedErr{http.StatusPreconditionRequired, "请先选择插件保存到哪个文件夹"}
 )
 
+// webFolder is the folder the extension saves to: the one the user chose,
+// spelled as on disk, while it is still in the library; "" when none is
+// chosen (or it is gone), and the extension then asks.
 func (a *AppState) webFolder() string {
-	if f := a.prefs.WebCollectFolder; f != "" {
-		return f
+	f := a.prefs.WebCollectFolder
+	if f == "" || !a.prefs.WebCollectChosen || a.catalog == nil {
+		return ""
 	}
-	return "/Inbox"
+	f = a.catalog.CanonicalFolder(f)
+	for _, n := range a.catalog.Folders {
+		if n.Path == f {
+			return f
+		}
+	}
+	return ""
+}
+
+// setWebFolder remembers the extension's save folder.
+func (a *AppState) setWebFolder(f string) string {
+	if a.catalog != nil {
+		f = a.catalog.CanonicalFolder(f)
+	}
+	a.prefs.WebCollectFolder = f
+	a.prefs.WebCollectChosen = true
+	a.ScheduleSavePrefs()
+	return f
 }
 
 func (a *AppState) bridgeStatus(w http.ResponseWriter, r *http.Request) {
@@ -194,17 +218,12 @@ func (a *AppState) bridgeFolders(w http.ResponseWriter, r *http.Request) {
 			return nil, errNoLibrary
 		}
 		folders := []bridgeFolder{{Path: "/", Name: a.catalog.Name + "（库根）"}}
-		inbox := false
 		for _, f := range a.catalog.Folders {
 			if f.Path == "/" {
 				folders[0].Count = f.Count
 				continue
 			}
-			inbox = inbox || f.Path == "/Inbox"
 			folders = append(folders, bridgeFolder{Path: f.Path, Name: f.Name, Count: f.Count})
-		}
-		if !inbox {
-			folders = append(folders, bridgeFolder{Path: "/Inbox", Name: "Inbox"})
 		}
 		return map[string]any{"folders": folders, "defaultFolder": a.webFolder()}, nil
 	})
@@ -227,9 +246,7 @@ func (a *AppState) bridgeSetDefault(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.bridgeReply(w, r, func() (any, error) {
-		a.prefs.WebCollectFolder = cleanFolder(req.Folder)
-		a.ScheduleSavePrefs()
-		return map[string]string{"defaultFolder": a.prefs.WebCollectFolder}, nil
+		return map[string]string{"defaultFolder": a.setWebFolder(cleanFolder(req.Folder))}, nil
 	})
 }
 
@@ -269,6 +286,9 @@ func (a *AppState) bridgeSave(w http.ResponseWriter, r *http.Request) {
 		folder := cleanFolder(req.Folder)
 		if folder == "" {
 			folder = a.webFolder()
+		}
+		if folder == "" {
+			return nil, errNeedFolder
 		}
 		idx, created, err := a.catalog.CollectWebImage(data, name, folder, src)
 		if err != nil {
@@ -408,14 +428,19 @@ func (a *AppState) libraryChanged() {
 	a.libraryRev.Update(func(v uint64) uint64 { return v + 1 })
 }
 
+// webFolderUnset is shown in settings while no save folder is chosen.
+const webFolderUnset = "未选择（首次保存时询问）"
+
 func (a *AppState) webFolderOptions() []string {
-	out := []string{a.webFolder()}
+	out := []string{}
+	if a.webFolder() == "" {
+		out = append(out, webFolderUnset)
+	}
 	add := func(p string) {
 		if !slices.Contains(out, p) {
 			out = append(out, p)
 		}
 	}
-	add("/Inbox")
 	add("/")
 	if a.catalog != nil {
 		for _, f := range a.catalog.Folders {

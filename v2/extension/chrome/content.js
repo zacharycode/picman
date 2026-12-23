@@ -137,6 +137,11 @@
       filename: filenameFor(img, candidates[0]),
       folder: folder || "",
     });
+    if (!r.ok && r.needFolder && !folder) {
+      // First save: choose where the extension saves from now on.
+      toast.pickFirst(img, srcUrl, true);
+      return;
+    }
     if (!r.ok) toast.show({ state: "error", thumb, error: r.error });
     else toast.show({ state: r.data.duplicate ? "duplicate" : "saved", thumb, asset: r.data });
   }
@@ -459,16 +464,19 @@
     for (const t of ["keyup", "keypress"]) input.addEventListener(t, (e) => e.stopPropagation());
 
     // "保存图片到… → 选择文件夹": pick first, then save there.
-    function pickFirst(img, srcUrl) {
+    function pickFirst(img, srcUrl, asDefault = false) {
       const thumb = candidatesFor(img, srcUrl).pop();
       show({ state: "error", thumb, error: "" });
       current = { state: "pick", thumb };
       box.classList.remove("err");
-      title.textContent = "保存到…";
-      sub.textContent = "选择文件夹";
+      title.textContent = asDefault ? "选择保存位置" : "保存到…";
+      sub.textContent = asDefault ? "以后采集的图片都存到这里，可在插件弹窗或 Picman 设置中修改" : "选择文件夹";
       actions.replaceChildren();
       action("✕", hide, "act x");
-      openPicker((folder) => saveImage(img, { srcUrl, folder }));
+      openPicker(async (folder) => {
+        if (asDefault) await send({ type: "setDefault", folder });
+        saveImage(img, { srcUrl, folder });
+      });
     }
 
     return { show, hide, pickFirst };

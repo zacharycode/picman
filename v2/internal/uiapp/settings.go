@@ -260,11 +260,14 @@ func (a *AppState) renderSettingsGeneralTab() {
 			ui.Checkbox(a.collector, "").Label("启用图片采集")
 		})
 
-		webFolder := ui.NewSignal(a.webFolder())
+		cur := a.webFolder()
+		if cur == "" {
+			cur = webFolderUnset
+		}
+		webFolder := ui.NewSignal(cur)
 		ui.Watch(webFolder.Get, func(now, _ string) {
-			if now != "" && now != a.prefs.WebCollectFolder {
-				a.prefs.WebCollectFolder = now
-				a.ScheduleSavePrefs()
+			if now != "" && now != webFolderUnset && now != a.webFolder() {
+				a.setWebFolder(now)
 			}
 		})
 		a.settingsRow("浏览器默认保存到", "Chrome / Edge 扩展采集的图片直接存进这里，存完可在网页上改文件夹或撤销", true, func() {

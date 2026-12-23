@@ -136,7 +136,7 @@ func (p *transferPlan) commit(finalize func() error) (err error) {
 }
 
 func (c *Catalog) MoveAssets(indices []int, destFolder string) (int, error) {
-	destFolder = "/" + strings.Trim(destFolder, "/")
+	destFolder = c.CanonicalFolder("/" + strings.Trim(destFolder, "/"))
 	dir, err := c.checkedFolder(destFolder)
 	if err != nil {
 		return 0, err
@@ -265,6 +265,7 @@ func (c *Catalog) RestoreFromTrash(ids []string) (int, error) {
 		if sub := filepath.Dir(rel); sub != "." {
 			folder += filepath.ToSlash(sub)
 		}
+		folder = c.CanonicalFolder(folder)
 		dir, e := c.checkedFolder(folder)
 		if e != nil {
 			return 0, e

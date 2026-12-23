@@ -39,6 +39,7 @@ type AppSettings struct {
 	ThumbnailQuality    string                     `json:"thumbnailQuality,omitempty"`
 	ViewMode            string                     `json:"viewMode,omitempty"`
 	WebCollectFolder    string                     `json:"webCollectFolder,omitempty"`
+	WebCollectChosen    bool                       `json:"webCollectChosen,omitempty"` // the user picked WebCollectFolder (it was once a default)
 	ScreenRecording     *ScreenRecordingPrefs      `json:"screenRecording,omitempty"`
 	ExternalFolders     []ExternalFolder           `json:"externalFolders,omitempty"`
 	Extra               map[string]json.RawMessage `json:"-"`
@@ -91,7 +92,6 @@ func DefaultAppSettings() AppSettings {
 		ThumbSize:         150,
 		ThumbnailQuality:  "standard",
 		ViewMode:          "adaptive",
-		WebCollectFolder:  "/Inbox",
 		Extra:             map[string]json.RawMessage{},
 	}
 }
@@ -171,6 +171,8 @@ func (s *AppSettings) UnmarshalJSON(data []byte) error {
 			_ = json.Unmarshal(v, &s.ViewMode)
 		case "webCollectFolder":
 			_ = json.Unmarshal(v, &s.WebCollectFolder)
+		case "webCollectChosen":
+			_ = json.Unmarshal(v, &s.WebCollectChosen)
 		case "externalFolders":
 			_ = json.Unmarshal(v, &s.ExternalFolders)
 		case "screenRecording":
@@ -241,6 +243,9 @@ func (s AppSettings) MarshalJSON() ([]byte, error) {
 	}
 	if s.SortField != "" {
 		out["sortField"] = s.SortField
+	}
+	if s.WebCollectChosen {
+		out["webCollectChosen"] = true
 	}
 	if s.WebCollectFolder != "" {
 		out["webCollectFolder"] = s.WebCollectFolder

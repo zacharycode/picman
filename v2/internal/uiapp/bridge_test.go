@@ -39,6 +39,8 @@ func bridgeCall(t *testing.T, h http.Handler, method, path, body string, hdr map
 func TestBridgeSaveMoveUndo(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	root := t.TempDir()
+	// The user's own "inbox": on macOS the same directory as "Inbox".
+	createTestPNG(t, filepath.Join(root, "inbox", "old.png"), 32, 32, color.RGBA{G: 200, A: 255})
 	app := NewAppState(root)
 	defer app.Close()
 	tester := ui.NewTester(app.View, 1000, 700)
@@ -62,18 +64,36 @@ func TestBridgeSaveMoveUndo(t *testing.T) {
 	if code, _ := bridgeCall(t, h, "OPTIONS", "/v1/save", "", nil); code != http.StatusForbidden {
 		t.Fatalf("preflight: %d", code)
 	}
-	if len(app.catalog.Assets) != 0 {
+	if len(app.catalog.Assets) != 1 {
 		t.Fatal("refused request wrote a file")
 	}
 
+	// No folder chosen yet (the old "/Inbox" default does not count): the
+	// extension is told to ask, and nothing is written.
 	ext := map[string]string{"Origin": "chrome-extension://abc"}
+	app.prefs.WebCollectFolder = "/Inbox"
+	if code, got := bridgeCall(t, h, "POST", "/v1/save", string(save), ext); code != http.StatusPreconditionRequired {
+		t.Fatalf("save without a chosen folder: %d %v", code, got)
+	}
+	if code, got := bridgeCall(t, h, "GET", "/v1/folders", "", ext); code != 200 || got["defaultFolder"] != "" {
+		t.Fatalf("folders before choosing: %d %v", code, got)
+	}
+	// Choosing "Inbox" picks the user's own "inbox", spelled as on disk.
+	if code, got := bridgeCall(t, h, "POST", "/v1/default", `{"folder":"Inbox"}`, ext); code != 200 || got["defaultFolder"] != "/inbox" {
+		t.Fatalf("choose: %d %v", code, got)
+	}
 	code, got := bridgeCall(t, h, "POST", "/v1/save", string(save), ext)
-	if code != 200 || got["folder"] != "/Inbox" || got["name"] != "cat.png" || got["duplicate"] != false {
+	if code != 200 || got["folder"] != "/inbox" || got["name"] != "cat.png" || got["duplicate"] != false {
 		t.Fatalf("save: %d %v", code, got)
 	}
 	id := got["id"].(string)
-	if _, err := os.Stat(filepath.Join(root, "Inbox", "cat.png")); err != nil {
+	if _, err := os.Stat(filepath.Join(root, "inbox", "cat.png")); err != nil {
 		t.Fatal(err)
+	}
+	for _, f := range app.catalog.Folders {
+		if f.Path == "/Inbox" {
+			t.Fatal("a second Inbox folder is listed")
+		}
 	}
 	if code, got := bridgeCall(t, h, "POST", "/v1/save", string(save), ext); code != 200 || got["duplicate"] != true {
 		t.Fatalf("duplicate save: %d %v", code, got)
@@ -93,16 +113,20 @@ func TestBridgeSaveMoveUndo(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "Refs", "Cats", "cat.png")); !os.IsNotExist(err) {
 		t.Fatalf("undo left the file: %v", err)
 	}
-	if len(app.catalog.Assets) != 0 {
+	if len(app.catalog.Assets) != 1 {
 		t.Fatalf("undo left the asset: %+v", app.catalog.Assets)
 	}
 
+	// A chosen folder that is gone (Refs went with the undo) is no default.
 	code, got = bridgeCall(t, h, "POST", "/v1/default", `{"folder":"Refs"}`, ext)
 	if code != 200 || app.prefs.WebCollectFolder != "/Refs" {
 		t.Fatalf("default: %d %v", code, got)
 	}
-	code, got = bridgeCall(t, h, "GET", "/v1/folders", "", ext)
-	if code != 200 || got["defaultFolder"] != "/Refs" {
+	if code, got = bridgeCall(t, h, "GET", "/v1/folders", "", ext); code != 200 || got["defaultFolder"] != "" {
+		t.Fatalf("folders: %d %v", code, got)
+	}
+	bridgeCall(t, h, "POST", "/v1/default", `{"folder":"INBOX"}`, ext)
+	if code, got = bridgeCall(t, h, "GET", "/v1/folders", "", ext); code != 200 || got["defaultFolder"] != "/inbox" {
 		t.Fatalf("folders: %d %v", code, got)
 	}
 }

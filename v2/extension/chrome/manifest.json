@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Picman 采集",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "把网页里的图片一键存进 Picman 资源库，存完可以改文件夹或撤销。",
   "minimum_chrome_version": "116",
   "icons": {

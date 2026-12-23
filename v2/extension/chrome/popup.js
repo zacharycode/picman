@@ -28,8 +28,16 @@ async function init() {
     o.textContent = folder.path === "/" ? folder.name : folder.path.slice(1);
     sel.appendChild(o);
   }
+  if (!f.data.defaultFolder) {
+    // Nothing chosen yet: the first save asks; or choose here.
+    const o = document.createElement("option");
+    o.value = "";
+    o.textContent = "请选择保存位置…";
+    o.disabled = true;
+    sel.prepend(o);
+  }
   sel.value = f.data.defaultFolder;
-  if (sel.value !== f.data.defaultFolder) {
+  if (f.data.defaultFolder && sel.value !== f.data.defaultFolder) {
     const o = document.createElement("option");
     o.value = o.textContent = f.data.defaultFolder;
     sel.prepend(o);

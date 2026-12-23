@@ -18,6 +18,45 @@ import (
 	"picman/internal/protocol"
 )
 
+// CanonicalFolder spells folder ("/Inbox") as the folders on disk are
+// spelled ("/inbox"). macOS ignores case in names, so "/Inbox" written to
+// would land in "inbox" while the catalog listed a second folder "/Inbox".
+// Parts that do not exist yet keep their spelling; an exact match wins.
+func (c *Catalog) CanonicalFolder(folder string) string {
+	rel, ok := protocol.SanitizeRelativePath(strings.Trim(folder, "/"))
+	if !ok || rel == "" || rel == "." {
+		return folder
+	}
+	dir := c.Root
+	parts := strings.Split(rel, "/")
+	for i, part := range parts {
+		if st, err := os.Lstat(filepath.Join(dir, part)); err == nil && st.IsDir() {
+			if entries, err := os.ReadDir(dir); err == nil {
+				for _, e := range entries {
+					if e.Name() == part {
+						break
+					}
+					if e.IsDir() && strings.EqualFold(e.Name(), part) {
+						parts[i] = e.Name()
+						break
+					}
+				}
+			}
+		} else {
+			// not on disk yet: match a folder the catalog already lists
+			for _, f := range c.Folders {
+				want := "/" + strings.Join(append(slices.Clone(parts[:i]), part), "/")
+				if f.Path != want && strings.EqualFold(f.Path, want) {
+					parts[i] = f.Name
+					break
+				}
+			}
+		}
+		dir = filepath.Join(dir, parts[i])
+	}
+	return "/" + strings.Join(parts, "/")
+}
+
 func (c *Catalog) checkedFolder(folder string) (string, error) {
 	if folder == "" || folder == "/" {
 		return c.Root, nil
@@ -413,9 +452,16 @@ func (c *Catalog) CreateFolder(parentFolder, name string) (string, error) {
 	if clean == "" || strings.ContainsAny(clean, `/\`) || strings.HasPrefix(clean, ".") {
 		return "", errors.New("无效的文件夹名称")
 	}
+	parentFolder = c.CanonicalFolder(parentFolder)
 	parentAbs, err := c.checkedFolder(parentFolder)
 	if err != nil {
 		return "", err
+	}
+	if parentFolder == "/" {
+		clean = strings.TrimPrefix(c.CanonicalFolder("/"+clean), "/")
+	} else {
+		c2 := c.CanonicalFolder(parentFolder + "/" + clean)
+		clean = c2[strings.LastIndex(c2, "/")+1:]
 	}
 	targetAbs := filepath.Join(parentAbs, clean)
 	if err := os.MkdirAll(targetAbs, 0o755); err != nil {
@@ -570,6 +616,7 @@ func (c *Catalog) CollectFiles(paths []string, destFolder string) (int, error) {
 	if destFolder == "" {
 		destFolder = "/Inbox"
 	}
+	destFolder = c.CanonicalFolder(destFolder)
 	destDir, dirErr := c.checkedFolder(destFolder)
 	if dirErr != nil {
 		return 0, dirErr
@@ -687,6 +734,7 @@ func (c *Catalog) CollectWebImage(data []byte, suggestedName, destFolder string,
 		suggestedName += ".png"
 		kind = protocol.KindPNG
 	}
+	destFolder = c.CanonicalFolder(destFolder)
 	destDir, dirErr := c.checkedFolder(destFolder)
 	if dirErr != nil {
 		return 0, false, dirErr

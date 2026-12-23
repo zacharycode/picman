@@ -6,7 +6,12 @@ const API = "http://127.0.0.1:41597/v1";
 const MAX_BYTES = 64 << 20;
 const RECENT_MAX = 6;
 
-class PicmanError extends Error {}
+class PicmanError extends Error {
+  constructor(message, status = 0) {
+    super(message);
+    this.status = status;
+  }
+}
 
 async function api(path, body) {
   let res;
@@ -23,7 +28,7 @@ async function api(path, body) {
   try {
     data = await res.json();
   } catch {}
-  if (!res.ok) throw new PicmanError(data.error || `Picman 返回 ${res.status}`);
+  if (!res.ok) throw new PicmanError(data.error || `Picman 返回 ${res.status}`, res.status);
   return data;
 }
 
@@ -131,7 +136,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   if (!run) return false;
   run().then(
     (data) => reply({ ok: true, data }),
-    (err) => reply({ ok: false, error: err instanceof PicmanError ? err.message : String(err?.message || err) }),
+    (err) =>
+      reply({
+        ok: false,
+        error: err instanceof PicmanError ? err.message : String(err?.message || err),
+        // 428: no save folder chosen yet; the page asks for one.
+        needFolder: err instanceof PicmanError && err.status === 428,
+      }),
   );
   return true;
 });
