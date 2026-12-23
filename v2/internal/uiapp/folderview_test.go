@@ -106,11 +106,19 @@ func TestDragShowsTheChosenImages(t *testing.T) {
 	a.SelectAllVisible()
 	v.Advance(20 * time.Millisecond)
 
+	// Drag the chosen images: the picture is drawn as the drag starts, in
+	// the middle of the pointer's event.
 	g := a.gallery
-	g.drawDragPicture()
+	g.dragPicture().img = nil
+	tile, ok := g.TileWindowRect(0)
+	if !ok {
+		t.Fatal("no tile")
+	}
+	from := ui.Point{X: tile.X + tile.W/2, Y: tile.Y + tile.H/2}
+	v.Drag(from, ui.Point{X: from.X + 60, Y: from.Y + 40})
 	img := g.dragPicture().img
 	if img == nil || img.Rect.Dx() != dragPicSize {
-		t.Fatal("no drag picture")
+		t.Fatal("dragging drew no picture")
 	}
 	if dir := os.Getenv("PICMAN_UI_SHOTS"); dir != "" {
 		f, _ := os.Create(filepath.Join(dir, "drag-picture.png"))
@@ -120,33 +128,81 @@ func TestDragShowsTheChosenImages(t *testing.T) {
 	if c := img.RGBAAt(1, 1); c.A != 0 {
 		t.Fatalf("the corner is painted %v: the picture is not just the images", c)
 	}
-	var badge, photo int
+	seen := map[int]int{}
 	for y := 0; y < dragPicSize; y++ {
 		for x := 0; x < dragPicSize; x++ {
 			c := img.RGBAAt(x, y)
 			if c.A < 250 {
 				continue
 			}
-			if c.R > 240 && c.G < 80 && c.B < 70 {
-				badge++
-			}
-			if c.R < 80 && c.G > 120 && c.B < 100 || c.R < 80 && c.B > 180 || c.R > 200 && c.G < 60 && c.B < 60 {
-				photo++
+			for i, want := range cols {
+				if absDiff(c.R, want.R) < 30 && absDiff(c.G, want.G) < 30 && absDiff(c.B, want.B) < 30 {
+					seen[i]++
+				}
 			}
 		}
 	}
-	if badge < 100 {
-		t.Fatalf("no count badge (%d red pixels)", badge)
+	if len(seen) != dragStack {
+		t.Fatalf("images in the stack: %v, want %d of them", seen, dragStack)
 	}
-	if photo < 2000 {
-		t.Fatalf("the images are not drawn (%d pixels)", photo)
+	for i, n := range seen {
+		if n < 60 {
+			t.Fatalf("image %d barely shows (%d pixels)", i, n)
+		}
 	}
 
-	// One image: no badge.
+	// One image.
 	a.ClearSelection()
 	a.SelectSingle(0)
 	g.drawDragPicture()
 	if one := g.dragPicture().img; one == nil {
 		t.Fatal("no drag picture for one image")
+	}
+}
+
+func absDiff(a, b uint8) int {
+	if a > b {
+		return int(a - b)
+	}
+	return int(b - a)
+}
+
+// TestSelectionBarFloats: choosing several images shows the actions over
+// the grid, which stays where it was.
+func TestSelectionBarFloats(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	for i := 0; i < 6; i++ {
+		createTestPNG(t, filepath.Join(root, string(rune('a'+i))+".png"), 120, 90, color.RGBA{uint8(40 * i), 90, 160, 255})
+	}
+	a, v := openTestLibrary(t, root, 6)
+	defer a.Close()
+	defer v.Close()
+	v.Advance(100 * time.Millisecond)
+	before, ok := a.gallery.TileWindowRect(0)
+	if !ok {
+		t.Fatal("no tile")
+	}
+	a.SelectAllVisible()
+	v.Advance(400 * time.Millisecond)
+	bar, ok := v.Find("多选操作栏")
+	if !ok {
+		t.Fatal("no selection bar")
+	}
+	after, _ := a.gallery.TileWindowRect(0)
+	if after != before {
+		t.Fatalf("the grid moved from %+v to %+v as the bar came", before, after)
+	}
+	if bar.Y+bar.H > 820-34 || bar.Y < 820/2 {
+		t.Fatalf("the bar is not floating over the bottom of the grid: %+v", bar)
+	}
+	capturePage(t, v, "selection-bar")
+	if err := v.Click("移到废纸篓"); err != nil {
+		t.Fatal(err)
+	}
+	a.ClearSelection()
+	v.Advance(400 * time.Millisecond)
+	if _, ok := v.Find("多选操作栏"); ok {
+		t.Fatal("bar kept after the selection went")
 	}
 }

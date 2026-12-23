@@ -220,10 +220,10 @@ func TestNativePages(t *testing.T) {
 	if len(a.selectedSet) != 6 {
 		t.Fatalf("multiselect %d", len(a.selectedSet))
 	}
-	click("调整")
+	click("批量调整…")
 	shot("batch")
 	v.Key(0, ui.KeyEscape)
-	click("压缩")
+	click("压缩…")
 	shot("compress")
 	v.Key(0, ui.KeyEscape)
 	a.SelectSingle(1)

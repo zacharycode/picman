@@ -3,11 +3,12 @@ package uiapp
 import (
 	"image"
 	"image/color"
-	"strconv"
+	"image/draw"
+	"math"
 
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
-	"github.com/egoist/mygo/ui"
+	xdraw "golang.org/x/image/draw"
+	"golang.org/x/image/math/f64"
 
 	"picman/internal/darwin"
 	"picman/internal/library"
@@ -16,7 +17,8 @@ import (
 
 // The grid is one drag source, so the system would drag a picture of the
 // whole grid. Dragging images shows the images instead: the first ones
-// chosen, stacked, with how many there are.
+// chosen, fanned in a stack, and the system piles the files under the
+// pointer with how many there are.
 
 const (
 	dragPicSize = 168 // the picture, square, in points
@@ -86,7 +88,8 @@ func (g *GalleryState) drawDragPicture() {
 	for _, i := range idx {
 		thumbs = append(thumbs, dragThumb(a.catalog.Root, &a.catalog.Assets[i]))
 	}
-	pic.img = renderDragPicture(thumbs, len(a.selectedSet))
+	pic.img = renderDragPicture(thumbs)
+	darwin.PileDraggedItems()
 }
 
 // dragThumb decodes the small picture of asset the grid shows; nil when it
@@ -109,80 +112,123 @@ func dragThumb(root string, asset *library.AssetRecord) *image.RGBA {
 	return nil
 }
 
-// renderDragPicture draws thumbs as a stack, the first in front, with a
-// badge counting n images when there are more than one.
-func renderDragPicture(thumbs []*image.RGBA, n int) *image.RGBA {
-	type card struct {
-		bm     *ui.Bitmap
-		sw, sh float32 // the thumbnail's pixels
-		w, h   float32
-	}
-	cards := make([]card, len(thumbs))
-	for i, t := range thumbs {
-		w, h := float32(dragCardMax), float32(dragCardMax)*3/4
-		if t != nil {
-			tw, th := float32(t.Rect.Dx()), float32(t.Rect.Dy())
-			k := min(dragCardMax/tw, dragCardMax/th)
-			w, h = max(tw*k, 36), max(th*k, 36)
-			cards[i].bm, cards[i].sw, cards[i].sh = ui.NewBitmap(t), tw, th
-		}
-		cards[i].w, cards[i].h = w, h
-	}
-	draw := func(p *ui.Painter, r ui.Rect) {
-		cx, cy := r.W/2, r.H/2+4
-		var front ui.Rect
-		for i := len(cards) - 1; i >= 0; i-- {
-			c := cards[i]
-			off := float32(i) * 9
-			box := ui.Rect{X: cx - c.w/2 + off, Y: cy - c.h/2 - off, W: c.w, H: c.h}
-			p.Shadow(box, 6, 0, 3, 10, 0, s.RGBA(0, 0, 0, .35))
-			p.Fill(ui.Rect{X: box.X - 3, Y: box.Y - 3, W: box.W + 6, H: box.H + 6}, s.RGB(255, 255, 255), 7)
-			if c.bm != nil {
-				p.Clip(box, 4, func() {
-					p.ImageRegion(c.bm, ui.Rect{W: c.sw, H: c.sh}, box)
-				})
-			} else {
-				p.Fill(box, s.RGB(220, 222, 226), 4)
-			}
-			if i == 0 {
-				front = box
-			}
-		}
-		if n > 1 {
-			label := strconv.Itoa(n)
-			lay := p.ShapeText(label, s.Of(s.FontSize(13), s.FontWeight(s.Bold)), 100)
-			w := max(24, lay.Width+14)
-			b := ui.Rect{X: min(front.X+front.W-w/2+2, r.W-w-2), Y: max(front.Y-12, 2), W: w, H: 24}
-			p.Shadow(b, 12, 0, 1, 4, 0, s.RGBA(0, 0, 0, .3))
-			p.Fill(b, s.RGB(255, 59, 48), 12)
-			p.Text(lay, b.X+(b.W-lay.Width)/2, b.Y+(b.H-lay.Height)/2, s.RGB(255, 255, 255))
-		}
-	}
-	// Render paints a background: draw on black and on white, and take
-	// how much each pixel let through for its transparency.
-	on := func(bg s.Color) *image.RGBA {
-		return ui.Render(func() {
-			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
-				p.Fill(r, bg, 0)
-				draw(p, r)
-			})
-		}, dragPicSize, dragPicSize, 1)
-	}
-	return unmatte(on(s.RGB(0, 0, 0)), on(s.RGB(255, 255, 255)))
-}
-
-// unmatte gives the picture drawn on black as blk and on white as wht,
-// with its transparency (premultiplied, as image.RGBA is).
-func unmatte(blk, wht *image.RGBA) *image.RGBA {
-	out := image.NewRGBA(blk.Rect)
-	for i := 0; i+3 < len(out.Pix) && i+3 < len(wht.Pix); i += 4 {
-		var through int
-		for c := 0; c < 3; c++ {
-			through += int(wht.Pix[i+c]) - int(blk.Pix[i+c])
-		}
-		alpha := 255 - min(max(through/3, 0), 255)
-		out.Pix[i], out.Pix[i+1], out.Pix[i+2] = min(blk.Pix[i], uint8(alpha)), min(blk.Pix[i+1], uint8(alpha)), min(blk.Pix[i+2], uint8(alpha))
-		out.Pix[i+3] = uint8(alpha)
+// renderDragPicture draws thumbs as a small fanned stack, the first in
+// front. The system adds the count of the files dragged. It is drawn in Go,
+// not by the UI, as the drag starts in the middle of the UI's event.
+func renderDragPicture(thumbs []*image.RGBA) *image.RGBA {
+	out := image.NewRGBA(image.Rect(0, 0, dragPicSize, dragPicSize))
+	type place struct{ dx, dy, deg float64 }
+	fan := []place{{0, 0, 0}, {-5, -3, -6}, {6, -4, 5}}
+	cx, cy := float64(dragPicSize)/2, float64(dragPicSize)/2+4
+	for i := len(thumbs) - 1; i >= 0; i-- {
+		card := dragCard(thumbs[i])
+		f := fan[i]
+		layer := image.NewRGBA(out.Rect)
+		rad := f.deg * math.Pi / 180
+		cos, sin := math.Cos(rad), math.Sin(rad)
+		hw, hh := float64(card.Rect.Dx())/2, float64(card.Rect.Dy())/2
+		tx, ty := cx+f.dx, cy+f.dy
+		// card point (x, y) goes to the layer at the turned offset from its middle.
+		m := f64.Aff3{cos, -sin, tx - cos*hw + sin*hh, sin, cos, ty - sin*hw - cos*hh}
+		xdraw.BiLinear.Transform(layer, m, card, card.Rect, xdraw.Over, nil)
+		dropShadow(out, layer, 4, 3, 0.32)
+		draw.Draw(out, out.Rect, layer, image.Point{}, draw.Over)
 	}
 	return out
+}
+
+// dragCard is thumb in a white rounded frame, the longest side dragCardMax.
+func dragCard(thumb *image.RGBA) *image.RGBA {
+	const border, radius = 3, 6.0
+	w, h := dragCardMax, dragCardMax*3/4
+	if thumb != nil {
+		tw, th := float64(thumb.Rect.Dx()), float64(thumb.Rect.Dy())
+		k := math.Min(dragCardMax/tw, dragCardMax/th)
+		w, h = max(int(tw*k+0.5), 36), max(int(th*k+0.5), 36)
+	}
+	cw, ch := w+2*border, h+2*border
+	card := image.NewRGBA(image.Rect(0, 0, cw, ch))
+	draw.DrawMask(card, card.Rect, image.NewUniform(color.RGBA{255, 255, 255, 255}), image.Point{}, roundedMask(cw, ch, radius), image.Point{}, draw.Over)
+	inner := image.NewRGBA(image.Rect(0, 0, w, h))
+	if thumb != nil {
+		xdraw.CatmullRom.Scale(inner, inner.Rect, thumb, thumb.Rect, xdraw.Src, nil)
+	} else {
+		draw.Draw(inner, inner.Rect, image.NewUniform(color.RGBA{220, 222, 226, 255}), image.Point{}, draw.Src)
+	}
+	draw.DrawMask(card, image.Rect(border, border, border+w, border+h), inner, image.Point{}, roundedMask(w, h, radius-border+1), image.Point{}, draw.Over)
+	return card
+}
+
+// roundedMask covers a w×h rounded rectangle, its edges smoothed.
+func roundedMask(w, h int, r float64) *image.Alpha {
+	m := image.NewAlpha(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			px, py := float64(x)+0.5, float64(y)+0.5
+			qx := math.Max(math.Max(r-px, px-(float64(w)-r)), 0)
+			qy := math.Max(math.Max(r-py, py-(float64(h)-r)), 0)
+			cover := 1.0
+			if qx > 0 && qy > 0 {
+				cover = math.Min(math.Max(r-math.Hypot(qx, qy)+0.5, 0), 1)
+			}
+			m.Pix[y*m.Stride+x] = uint8(cover*255 + 0.5)
+		}
+	}
+	return m
+}
+
+// dropShadow darkens dst under layer's shape, blurred and moved down by dy.
+func dropShadow(dst, layer *image.RGBA, blur, dy int, strength float64) {
+	W, H := layer.Rect.Dx(), layer.Rect.Dy()
+	a := make([]float64, W*H)
+	for y := 0; y < H; y++ {
+		sy := y - dy
+		if sy < 0 || sy >= H {
+			continue
+		}
+		for x := 0; x < W; x++ {
+			a[y*W+x] = float64(layer.Pix[sy*layer.Stride+x*4+3]) / 255
+		}
+	}
+	tmp := make([]float64, W*H)
+	for pass := 0; pass < 2; pass++ {
+		boxBlur(a, tmp, W, H, blur, true)
+		boxBlur(tmp, a, W, H, blur, false)
+	}
+	mask := image.NewAlpha(dst.Rect)
+	for i, v := range a {
+		mask.Pix[i] = uint8(math.Min(v*strength, 1)*255 + 0.5)
+	}
+	draw.DrawMask(dst, dst.Rect, image.NewUniform(color.RGBA{0, 0, 0, 255}), image.Point{}, mask, image.Point{}, draw.Over)
+}
+
+// boxBlur averages src over 2r+1 pixels along rows, or columns, into dst.
+func boxBlur(src, dst []float64, W, H, r int, rows bool) {
+	n, m := W, H
+	if !rows {
+		n, m = H, W
+	}
+	at := func(line, i int) int {
+		if rows {
+			return line*W + i
+		}
+		return i*W + line
+	}
+	for line := 0; line < m; line++ {
+		var sum float64
+		for i := -r; i <= r; i++ {
+			if i >= 0 && i < n {
+				sum += src[at(line, i)]
+			}
+		}
+		for i := 0; i < n; i++ {
+			dst[at(line, i)] = sum / float64(2*r+1)
+			if j := i - r; j >= 0 {
+				sum -= src[at(line, j)]
+			}
+			if j := i + r + 1; j < n {
+				sum += src[at(line, j)]
+			}
+		}
+	}
 }

@@ -311,54 +311,96 @@ func (a *AppState) renderActiveFilterBar() {
 	})
 }
 
-// renderMultiSelectBar mirrors original Picman .multiselect-bar (shown when selectedCount > 1).
+// renderMultiSelectBar floats a pill over the bottom of the grid while
+// several images are chosen: what to do with them. It lays nothing out, so
+// the grid does not move as it comes and goes.
 func (a *AppState) renderMultiSelectBar() {
+	const (
+		btnW   = 32
+		countW = 84
+		pillH  = 44
+	)
+	type action struct {
+		label, icon string
+		fn          func()
+		danger      bool
+	}
+	groups := [][]action{
+		{{"向左旋转", "RotateCcw", func() { a.RotateSelected(3) }, false}, {"向右旋转", "RotateCw", func() { a.RotateSelected(1) }, false}},
+		{{"压缩…", "Archive", a.OpenCompressSelection, false}, {"批量调整…", "slider.horizontal.3", func() { a.activeModal.Set(ModalBatch) }, false}},
+		{{"分享…", "Share2", a.ShareSelected, false}, {"移到废纸篓", "trash", a.TrashSelected, true}},
+	}
+	// The pill's width: the count, the clear button, the groups and the
+	// lines between them, and its padding.
+	pillW := float32(8 + countW + 26 + 8)
+	for _, g := range groups {
+		pillW += 1 + 8 + float32(len(g))*btnW + float32(len(g)-1)*2 + 8
+	}
+	pillW += 6
+
 	ui.Show(func() bool {
 		_ = a.selectionRev.Get()
 		return len(a.selectedSet) > 1
 	}, func() {
 		ui.Row().
+			Label("多选操作栏").
 			Style(
-				s.Width(s.Fill),
-				s.Height(34),
-				s.NoShrink(true),
-				s.Padding(0, 12),
+				s.Position(s.Absolute),
+				s.Bottom(34+16),
+				s.Left(func() s.Length {
+					w := a.ctx.Size().Get().Width - a.EffectiveSidebarWidth()
+					if a.inspectorOpen.Get() {
+						w -= 5 + float32(a.inspectorWidth.Get())
+					}
+					return s.Px(max((w-pillW)/2, 8))
+				}),
+				s.Width(pillW),
+				s.Height(pillH),
+				s.Padding(0, 6, 0, 8),
 				s.Align(s.Center),
-				s.Gap(6), s.Background(func() s.Color { return a.tokens().AccentBg }),
-				s.BorderWidth(0, 0, 1, 0),
+				s.Radius(pillH/2),
+				s.Background(func() s.Color {
+					c := a.tokens().Surface
+					c.A = 245
+					return c
+				}),
+				s.BorderWidth(1),
 				s.BorderColor(func() s.Color { return a.tokens().Border }),
-				barFade,
+				s.Shadow(s.BoxShadow{Y: 8, Blur: 28, Color: s.RGBA(0, 0, 0, 0.16)}),
+				ui.Animate(&ui.Transition{
+					Animation:    ui.Animation{Duration: motionEnter, Ease: easeGlide},
+					ExitDuration: motionExit,
+					ExitEase:     easeFade,
+				}),
+				s.Enter(s.Opacity(0), s.Translate(0, 10), s.Scale(0.98)),
+				s.Exit(s.Opacity(0), s.Translate(0, 6)),
 			).
 			Children(func() {
 				ui.Text(func() string {
 					_ = a.selectionRev.Get()
-					return fmt.Sprintf("已选择 %d 个素材", len(a.selectedSet))
-				}).Style(s.FontSize(11.5), s.NoWrap(true), s.TextColor(s.Palette.Accent))
-				ui.Show(func() bool {
-					w := a.ctx.Size().Get().Width - a.EffectiveSidebarWidth()
-					if a.inspectorOpen.Get() {
-						w -= float32(a.inspectorWidth.Get())
-					}
-					return w >= 710
-				}, func() {
-					ui.Text("Shift+点击连续选择 · ⌘/Ctrl+点击切换选择").Style(s.FontSize(11), s.TextColor(s.Palette.Accent), s.NoWrap(true))
-				})
-				ui.Spacer()
-				for _, b := range []struct {
-					label, icon string
-					fn          func()
-				}{
-					{"左转", "RotateCcw", func() { a.RotateSelected(3) }}, {"右转", "RotateCw", func() { a.RotateSelected(1) }}, {"压缩", "Archive", a.OpenCompressSelection}, {"调整", "slider.horizontal.3", func() { a.activeModal.Set(ModalBatch) }}, {"分享", "Share2", a.ShareSelected}, {"删除", "trash", a.TrashSelected},
-				} {
-					col := a.tokens().Accent
-					if b.label == "删除" {
-						col = a.tokens().Danger
-					}
-
-					width := float32(61)
-					ui.Row().Label(b.label).Style(s.Width(width), s.MinWidth(35), s.Height(24), s.Align(s.Center), s.Justify(s.Center), s.Gap(4), s.BorderColor(col), s.BorderWidth(.6), s.Radius(4), s.Cursor(s.CursorPointer), s.Hover(s.Background(a.tokens().HoverStrong)), hoverFade).OnClick(b.fn).Children(func() {
-						RenderSymbol(b.icon, 13, col, "")
-						ui.Text(b.label).Style(s.FontSize(11.5), s.TextColor(col), s.NoWrap(true))
+					return fmt.Sprintf("已选 %d 项", len(a.selectedSet))
+				}).Style(s.Width(countW), s.Padding(0, 0, 0, 8), s.FontSize(12.5), s.FontWeight(s.Semibold), s.NoWrap(true),
+					s.TextColor(func() s.Color { return a.tokens().Text }))
+				ui.Box().Label("取消选择").Tooltip("取消选择 (Esc)").
+					Style(s.Width(26), s.Height(26), s.Radius(13), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+						s.Hover(s.Background(a.tokens().HoverStrong)), hoverFade).
+					OnClick(a.ClearSelection).
+					Children(func() { RenderSymbol("xmark", 11, a.tokens().Muted, "") })
+				ui.Box().Style(s.Width(8))
+				for _, g := range groups {
+					ui.Box().Style(s.Width(1), s.Height(20), s.Background(func() s.Color { return a.tokens().Border }))
+					ui.Row().Style(s.Padding(0, 8), s.Gap(2), s.Align(s.Center)).Children(func() {
+						for _, b := range g {
+							col, hover := a.tokens().Text2, a.tokens().HoverStrong
+							if b.danger {
+								col, hover = a.tokens().Danger, a.tokens().DangerBg
+							}
+							ui.Box().Label(b.label).Tooltip(b.label).
+								Style(s.Width(btnW), s.Height(btnW), s.Radius(8), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+									s.Hover(s.Background(hover)), hoverFade).
+								OnClick(b.fn).
+								Children(func() { RenderSymbol(b.icon, 16, col, "") })
+						}
 					})
 				}
 			})

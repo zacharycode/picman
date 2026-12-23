@@ -12,7 +12,7 @@ const searchDebounce = 30 * time.Millisecond
 
 // View constructs the exact 2-row shell of original Picman v0.1.97:
 // Row 1: 38px global top bar (traffic lights + Inspector toggle + Settings)
-// Row 2: Sidebar (218px) | Center Assets Pane (ViewToolbar + TagBar + MultiSelectBar + GPU Grid + StatusBar) | Inspector (202px)
+// Row 2: Sidebar (218px) | Center Assets Pane (ViewToolbar + TagBar + GPU Grid + StatusBar, the multi-select pill floating above) | Inspector (202px)
 
 func (a *AppState) View() {
 	a.ctx = ui.Current()
@@ -395,10 +395,10 @@ func (a *AppState) View() {
 								ui.Column().Style(fill).Children(func() {
 									a.renderActiveFilterBar()
 									a.renderDuplicatesBar()
-									a.renderMultiSelectBar()
 									a.gallery.Render()
 									a.renderStatusBar()
 								})
+								a.renderMultiSelectBar()
 							})
 
 							ui.Show(func() bool { return a.navSection.Get() == NavTrash }, func() {
