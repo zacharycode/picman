@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"picman/internal/darwin"
 	"picman/internal/protocol"
 )
 
@@ -577,7 +578,11 @@ func copyFile(src, dst string) error {
 		_ = os.Remove(dst)
 		return err
 	}
-	return out.Close()
+	if err := out.Close(); err != nil {
+		return err
+	}
+	_ = darwin.CopyWhereFroms(src, dst)
+	return nil
 }
 
 // Compare actual file contents within the chosen directory only. Two images
@@ -763,6 +768,9 @@ func (c *Catalog) CollectWebImage(data []byte, suggestedName, destFolder string,
 	if err != nil {
 		return 0, false, errors.Join(err, os.Remove(finalPath))
 	}
+	// Where it came from goes with the file itself, as for a download, so
+	// it is kept outside the library too. The bytes are the original's.
+	_ = darwin.SetWhereFroms(finalPath, src.ImageURL, src.PageURL)
 	entry := fm.Assets[finalName]
 	entry.CapturedAt = time.Now().Format("2006-01-02T15:04:05")
 	if src.ImageURL != "" {

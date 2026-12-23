@@ -762,17 +762,9 @@ func (l *LightboxState) Render() {
 									W: dstW,
 									H: dstH,
 								}
-								// Map window-space srcRect into stage-space (top bar offset when open)
-								topOffset := float32(0)
-								if l.open.Peek() {
-									topOffset = TopBarHeight
-								}
-								src := ui.Rect{
-									X: l.srcRect.X,
-									Y: l.srcRect.Y - topOffset,
-									W: l.srcRect.W,
-									H: l.srcRect.H,
-								}
+								// r, srcRect and stageRect are all in the window's
+								// coordinates (r starts under the top bar).
+								src := l.srcRect
 								if src.W <= 0 || src.H <= 0 {
 									src = ui.Rect{X: r.X + r.W/2 - 60, Y: r.Y + r.H/2 - 45, W: 120, H: 90}
 								}
@@ -782,7 +774,7 @@ func (l *LightboxState) Render() {
 									W: src.W + (targetRect.W-src.W)*t,
 									H: src.H + (targetRect.H-src.H)*t,
 								}
-								l.stageRect = ui.Rect{X: cur.X, Y: cur.Y + topOffset, W: cur.W, H: cur.H}
+								l.stageRect = cur
 
 								// Subtle studio corner radius (6px at fit zoom -> 0px when zoomed in)
 								corner := float32(6)
@@ -950,6 +942,7 @@ func (l *LightboxState) Render() {
 					})
 				})
 			})
+		l.renderAnnotator()
 	})
 }
 
@@ -1087,6 +1080,14 @@ func (l *LightboxState) renderDetailTopBar() {
 						favBox.Repaint()
 					})
 
+					ui.Show(func() bool {
+						_ = l.visPos.Get()
+						_ = l.app.filterRev.Get()
+						a := l.currentAsset()
+						return a != nil && canAnnotate(a.Kind)
+					}, func() {
+						hdrBtn("PenLine", "标注 (E)", nil, l.OpenAnnotate)
+					})
 					hdrBtn("Copy", "复制图片 (⌘C)", nil, l.app.CopyPrimaryToClipboard)
 					hdrBtn("FolderOpen", "在 Finder 中显示", nil, l.app.RevealPrimaryInFinder)
 					hdrBtn("Share2", "分享图片", nil, l.app.ShareSelected)

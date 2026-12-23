@@ -47,6 +47,8 @@ func (a *AppState) renderModals() {
 						switch a.activeModal.Get() {
 						case ModalJobReport:
 							a.renderJobReport()
+						case ModalPhone:
+							a.renderPhoneModal()
 						case ModalSmartFolder:
 							a.renderSmartFolderModal()
 						case ModalExport:

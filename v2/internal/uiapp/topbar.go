@@ -169,6 +169,7 @@ func (a *AppState) renderUnifiedTopBar() {
 			// Group 3: Recorder, Inspector & Settings
 			ui.Row().Style(s.Align(s.Center), s.Gap(2)).Children(func() {
 				a.renderRecordButton()
+				a.IconBtn("Smartphone", "", "手机互传", func() bool { return a.activeModal.Get() == ModalPhone }, a.OpenPhoneTransfer).Style(s.Width(26), s.Height(26), s.Radius(6))
 				a.IconBtn("sidebar.right", "◧", "显示/隐藏右侧信息栏", func() bool {
 					return a.inspectorOpen.Get()
 				}, a.ToggleInspector).Style(s.Width(26), s.Height(26), s.Radius(6))

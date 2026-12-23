@@ -154,7 +154,11 @@ func copyFile(src, dst string) error {
 		out.Close()
 		return err
 	}
-	return out.Close()
+	if err := out.Close(); err != nil {
+		return err
+	}
+	_ = darwin.CopyWhereFroms(src, dst)
+	return nil
 }
 
 // OpenExport shows the export dialog for the selection.

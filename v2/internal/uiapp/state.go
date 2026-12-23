@@ -1137,27 +1137,9 @@ func (a *AppState) CommitNotePrimary() {
 	a.Toast("备注已保存")
 }
 
+// CopyPrimaryToClipboard copies the original files of the selection.
 func (a *AppState) CopyPrimaryToClipboard() {
-	asset, _ := a.PrimaryAsset()
-	if asset == nil {
-		return
-	}
-	path := asset.SourcePath
-	if asset.Kind == protocol.KindJXL {
-		// Paste targets rarely read JPEG XL: copy it as a JPEG (the original
-		// JPEG itself when the file was transcoded from one).
-		p, err := jxlAsJPEGTemp(path)
-		if err != nil {
-			a.ToastError("复制图片", err)
-			return
-		}
-		path = p
-	}
-	if err := darwin.CopyImageToClipboard(path); err != nil {
-		a.ToastError("复制图片", err)
-		return
-	}
-	a.Toast("已复制图片到剪贴板：" + asset.Name)
+	a.copyOriginals()
 }
 
 func (a *AppState) RevealPrimaryInFinder() {

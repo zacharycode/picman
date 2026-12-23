@@ -41,6 +41,8 @@ func TestVideoInLibrary(t *testing.T) {
 
 	a := NewAppState(root)
 	defer a.Close()
+	// The extension is written into HOME in the background at start.
+	defer func() { _, _ = a.ensureExtension() }()
 	a.themePref.Set("light")
 	v := ui.NewTester(a.View, 1280, 820)
 	defer v.Close()

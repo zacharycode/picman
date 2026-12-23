@@ -1482,8 +1482,10 @@ func (g *GalleryState) Render() {
 							})
 							m.Item("Quick Look 预览").Shortcut(0, ui.KeySpace).OnClick(g.app.QuickLookPrimary)
 							m.Item("在 Finder 中显示").OnClick(g.app.RevealPrimaryInFinder)
-							m.Item("复制图片").Shortcut(ui.Cmd, ui.KeyC).OnClick(g.app.CopyPrimaryToClipboard)
+							m.Item("复制原图").Shortcut(ui.Cmd, ui.KeyC).OnClick(g.app.CopyPrimaryToClipboard)
 							m.Item("分享…").OnClick(g.app.ShareSelected)
+							m.Item("隔空投送…").OnClick(g.app.AirDropSelected)
+							m.Item("发到手机…").OnClick(g.app.OpenPhoneTransfer)
 							if g.app.selectionHasJXL() {
 								m.Item("以 JPEG 格式分享…").OnClick(g.app.ShareSelectedAsJPEG)
 							}

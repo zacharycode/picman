@@ -341,6 +341,7 @@ func (a *AppState) renderSingleSelectInspector(showPreview bool) {
 				return formatDuration(d)
 			})
 		})
+		a.renderSourceRow()
 		a.metaRowReactive("修改时间", func() string {
 			_ = a.selectionRev.Get()
 			_ = a.libraryRev.Get()

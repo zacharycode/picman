@@ -116,8 +116,10 @@ func (l *LightboxState) renderVideo() {
 		if lbVid.player != nil {
 			lbVid.player.Close()
 			lbVid.player = nil
-			lbVid.path = ""
 		}
+		lbVid.path = ""
+		lbVid.cur.Set(nil)
+		lbVid.playing.Set(false)
 	})
 	ui.Show(func() bool {
 		p := lbVid.cur.Get()
