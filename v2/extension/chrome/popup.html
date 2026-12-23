@@ -3,34 +3,74 @@
 <head>
 <meta charset="utf-8">
 <style>
-  :root { color-scheme: light dark; --muted: #71717a; --line: rgba(127,127,127,.22); }
-  body { margin: 0; width: 290px; font: 13px/1.4 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; }
-  header { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
-  header img { width: 22px; height: 22px; }
-  header b { flex: 1; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: #a1a1aa; }
+  :root {
+    color-scheme: light dark;
+    --bg: #ffffff; --card: #f4f4f5; --card-hover: #e9e9ec; --text: #18181b; --muted: #71717a; --line: rgba(0,0,0,.08);
+    --blue: #2563eb;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1c1c1f; --card: #27272a; --card-hover: #303034; --text: #f4f4f5; --muted: #a1a1aa; --line: rgba(255,255,255,.08); }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; width: 340px; background: var(--bg); color: var(--text);
+    font: 13px/1.4 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif; }
+  header { display: flex; align-items: center; gap: 10px; padding: 14px 16px 12px; }
+  header img { width: 32px; height: 32px; }
+  header .who { flex: 1; min-width: 0; }
+  header b { display: block; font-size: 14px; }
+  .status { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: #a1a1aa; flex: none; }
   .dot.on { background: #22c55e; } .dot.off { background: #ef4444; }
-  section { padding: 10px 14px; border-bottom: 1px solid var(--line); }
-  .status { color: var(--muted); font-size: 12px; }
-  label.field { display: block; color: var(--muted); font-size: 12px; margin-bottom: 4px; }
-  select { width: 100%; height: 28px; }
-  .check { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
-  .hint { color: var(--muted); font-size: 11.5px; padding: 8px 14px 12px; }
-  kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+  .actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 2px 16px 14px; }
+  .action { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 4px 10px; border: 0; border-radius: 12px;
+    background: var(--card); color: var(--text); cursor: pointer; font: inherit; }
+  .action:hover { background: var(--card-hover); }
+  .action:disabled { opacity: .45; cursor: default; }
+  .action svg { width: 22px; height: 22px; color: var(--blue); }
+  .action span { font-size: 12.5px; font-weight: 600; }
+  .action kbd { font: 10.5px ui-monospace, monospace; color: var(--muted); }
+  section { padding: 12px 16px; border-top: 1px solid var(--line); }
+  .field { display: flex; align-items: center; gap: 10px; }
+  .field label { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  select { flex: 1; min-width: 0; height: 30px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); padding: 0 8px; font: inherit; }
+  .check { display: flex; align-items: center; gap: 8px; padding: 4px 0; cursor: pointer; }
+  .check input { margin: 0; }
+  kbd.k { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+  footer { padding: 10px 16px 14px; color: var(--muted); font-size: 11.5px; border-top: 1px solid var(--line); display: flex; gap: 10px; }
+  footer a { color: var(--muted); }
+  footer .grow { flex: 1; }
+  .msg { color: #ef4444; font-size: 12px; padding: 0 16px 10px; }
 </style>
 </head>
 <body>
-<header><img src="icons/icon32.png" alt=""><b>Picman 采集</b><span class="dot" id="dot"></span></header>
-<section><div class="status" id="status">正在连接 Picman…</div></section>
+<header>
+  <img src="icons/icon128.png" alt="">
+  <div class="who"><b>Picman 采集</b><div class="status"><span class="dot" id="dot"></span><span id="status">正在连接 Picman…</span></div></div>
+</header>
+<div class="actions">
+  <button class="action" id="collect" disabled title="列出本页所有图片，按尺寸和格式筛选后批量保存">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+    <span>采集本页图片</span><kbd>⌥⇧C</kbd>
+  </button>
+  <button class="action" id="area" disabled title="拖动框选页面上的一块区域，存成一张图片">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><rect x="8" y="8" width="8" height="8" rx="1"/></svg>
+    <span>截取区域</span><kbd>⌥⇧A</kbd>
+  </button>
+  <button class="action" id="visible" disabled title="把当前看到的页面存成一张图片">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="15" rx="2"/><path d="M8 22h8"/><circle cx="12" cy="11.5" r="3"/></svg>
+    <span>截取可见页面</span><kbd>&nbsp;</kbd>
+  </button>
+</div>
+<div class="msg" id="msg" hidden></div>
 <section id="folderBox" hidden>
-  <label class="field" for="folder">默认保存到</label>
-  <select id="folder"></select>
+  <div class="field"><label for="folder">保存到</label><select id="folder"></select></div>
 </section>
 <section>
-  <label class="check"><input type="checkbox" id="hoverButton"> 鼠标悬停在图片上时显示「存」按钮</label>
-  <label class="check"><input type="checkbox" id="altClick"> <span><kbd>⌥</kbd> + 点击图片直接保存</span></label>
+  <label class="check"><input type="checkbox" id="hoverButton"> 鼠标悬停在图片上时显示「存到 Picman」按钮</label>
+  <label class="check"><input type="checkbox" id="dragDock"> 拖动图片时在页面顶部显示保存栏</label>
+  <label class="check"><input type="checkbox" id="altClick"> <span><kbd class="k">⌥</kbd> + 点击图片直接保存</span></label>
 </section>
-<div class="hint">也可以右键图片 →「保存图片到 Picman」。存好后右下角会出现提示，可以改文件夹或撤销。</div>
+<footer><span class="grow">右键图片可存到指定文件夹；存好后可改文件夹或撤销</span><a href="#" id="keys">快捷键</a></footer>
 <script src="popup.js"></script>
 </body>
 </html>

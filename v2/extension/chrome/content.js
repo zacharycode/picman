@@ -7,7 +7,7 @@
 
   const MIN_SIDE = 120;
   const TOAST_MS = 5000;
-  const settings = { hoverButton: true, altClick: true };
+  const settings = { hoverButton: true, altClick: true, dragDock: true };
   chrome.storage.sync.get(settings).then((v) => Object.assign(settings, v));
   chrome.storage.onChanged.addListener((c, area) => {
     if (area !== "sync") return;
@@ -155,10 +155,10 @@
 <style>
 :host{all:initial}
 *{box-sizing:border-box;font:13px/1.35 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;}
-.btn{position:fixed;display:none;align-items:center;gap:5px;height:28px;padding:0 10px 0 8px;border:0;border-radius:14px;
-  background:rgba(24,24,27,.86);color:#fff;font-weight:600;cursor:pointer;pointer-events:auto;
+.btn{position:fixed;display:none;align-items:center;gap:5px;height:30px;padding:0 12px 0 9px;border:0;border-radius:15px;
+  background:linear-gradient(#4f8dff,#1f4fe0);color:#fff;font-weight:600;font-size:12.5px;cursor:pointer;pointer-events:auto;
   box-shadow:0 2px 10px rgba(0,0,0,.25);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
-.btn:hover{background:#2563eb}
+.btn:hover{filter:brightness(1.08)}
 .btn svg{width:14px;height:14px}
 .toast{position:fixed;right:18px;bottom:18px;width:316px;display:none;flex-direction:column;pointer-events:auto;
   background:rgba(28,28,31,.94);color:#f4f4f5;border-radius:12px;box-shadow:0 10px 32px rgba(0,0,0,.35);
@@ -186,7 +186,7 @@
 .spin{width:14px;height:14px;border:2px solid #52525b;border-top-color:#fff;border-radius:50%;animation:sp .7s linear infinite;flex:none}
 @keyframes sp{to{transform:rotate(360deg)}}
 </style>
-<button class="btn" title="保存到 Picman（Alt+点击图片也可以）"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg><span>存</span></button>
+<button class="btn" title="保存到 Picman（也可以 ⌥+点击图片，或把图片拖到页面顶部）"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg><span>存到 Picman</span></button>
 <div class="toast"><div class="row"><img class="thumb" alt=""><div class="text"><div class="title"></div><div class="sub"></div></div><span class="actions"></span></div>
 <div class="picker"><input placeholder="搜索文件夹，回车新建" spellcheck="false"><div class="list"></div></div></div>`;
   (document.body || document.documentElement).appendChild(host);
@@ -479,6 +479,512 @@
       });
     }
 
-    return { show, hide, pickFirst };
+    // ask shows a folder picker in the toast and runs fn with the folder.
+    function ask(t, s2, thumbURL, fn) {
+      show({ state: "error", thumb: thumbURL, error: "" });
+      current = { state: "pick", thumb: thumbURL };
+      box.classList.remove("err");
+      title.textContent = t;
+      sub.textContent = s2;
+      actions.replaceChildren();
+      action("✕", hide, "act x");
+      openPicker(fn);
+    }
+
+    // note shows a message; ms 0 keeps it until closed or replaced.
+    function note(t, s2, thumbURL, { error = false, ms = TOAST_MS, spin = false } = {}) {
+      current = { state: "note", thumb: thumbURL };
+      box.style.display = "flex";
+      box.classList.toggle("err", error);
+      if (thumbURL) thumb.src = thumbURL;
+      thumb.style.display = thumbURL ? "" : "none";
+      picker.style.display = "none";
+      title.textContent = t;
+      sub.textContent = s2;
+      actions.replaceChildren();
+      if (spin) {
+        const sp = document.createElement("span");
+        sp.className = "spin";
+        actions.appendChild(sp);
+        clearTimeout(timer);
+        return;
+      }
+      action("✕", hide, "act x");
+      if (ms) arm(ms);
+    }
+
+    return { show, hide, pickFirst, ask, note };
   })();
+
+  // ---------- saving captured pixels ----------
+
+  // saveData saves a PNG made on the page (a screenshot), asking for the
+  // save folder the first time.
+  async function saveData(dataURL, filename, folder = "") {
+    toast.show({ state: "saving", thumb: dataURL });
+    const r = await send({
+      type: "save",
+      candidates: [dataURL],
+      data: dataURL.split(",")[1],
+      pageUrl: location.href,
+      pageTitle: document.title,
+      filename,
+      folder,
+    });
+    if (!r.ok && r.needFolder && !folder) {
+      toast.ask("选择保存位置", "以后采集的图片都存到这里，可在插件弹窗中修改", dataURL, async (f) => {
+        await send({ type: "setDefault", folder: f });
+        saveData(dataURL, filename, f);
+      });
+      return;
+    }
+    if (!r.ok) toast.show({ state: "error", thumb: dataURL, error: r.error });
+    else toast.show({ state: r.data.duplicate ? "duplicate" : "saved", thumb: dataURL, asset: r.data });
+  }
+
+  function shotName() {
+    const t = (document.title || location.hostname).replace(/[\\/:*?"<>|\r\n]+/g, " ").trim().slice(0, 40);
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, "0");
+    return `截图 ${t} ${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}.${p(d.getMinutes())}.${p(d.getSeconds())}.png`;
+  }
+
+  // capture takes the visible tab, with this page's own UI out of the way.
+  async function capture() {
+    host.style.visibility = "hidden";
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    try {
+      const r = await send({ type: "capture" });
+      if (!r.ok) throw new Error(r.error);
+      return r.data;
+    } finally {
+      host.style.visibility = "";
+    }
+  }
+
+  async function crop(dataURL, rect) {
+    const img = new Image();
+    img.src = dataURL;
+    await img.decode();
+    const k = img.naturalWidth / innerWidth; // device pixels per CSS pixel
+    const c = document.createElement("canvas");
+    c.width = Math.round(rect.width * k);
+    c.height = Math.round(rect.height * k);
+    c.getContext("2d").drawImage(img, rect.left * k, rect.top * k, c.width, c.height, 0, 0, c.width, c.height);
+    return c.toDataURL("image/png");
+  }
+
+  async function captureVisible() {
+    try {
+      saveData(await capture(), shotName());
+    } catch (e) {
+      toast.note("截图失败", String(e.message || e), "", { error: true });
+    }
+  }
+
+  // ---------- area capture ----------
+
+  function captureArea() {
+    if (root.querySelector(".shade")) return;
+    const shade = document.createElement("div");
+    shade.className = "shade";
+    shade.innerHTML = `<div class="sel"><span class="dim"></span></div><div class="tip">拖动框选要截取的区域 · <kbd>Esc</kbd> 取消</div>`;
+    root.appendChild(shade);
+    const sel = shade.querySelector(".sel");
+    const dim = shade.querySelector(".dim");
+    let start = null;
+    let rect = null;
+    const end = () => {
+      shade.remove();
+      removeEventListener("keydown", onKey, true);
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        end();
+      }
+    };
+    addEventListener("keydown", onKey, true);
+    shade.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      shade.setPointerCapture(e.pointerId);
+      start = [e.clientX, e.clientY];
+      shade.classList.add("dragging");
+    });
+    shade.addEventListener("pointermove", (e) => {
+      if (!start) return;
+      const left = Math.min(start[0], e.clientX);
+      const top = Math.min(start[1], e.clientY);
+      rect = { left, top, width: Math.abs(e.clientX - start[0]), height: Math.abs(e.clientY - start[1]) };
+      Object.assign(sel.style, { display: "block", left: left + "px", top: top + "px", width: rect.width + "px", height: rect.height + "px" });
+      dim.textContent = `${Math.round(rect.width)} × ${Math.round(rect.height)}`;
+    });
+    shade.addEventListener("pointerup", async () => {
+      const r = rect;
+      end();
+      if (!r || r.width < 8 || r.height < 8) return;
+      try {
+        saveData(await crop(await capture(), r), shotName());
+      } catch (e) {
+        toast.note("截图失败", String(e.message || e), "", { error: true });
+      }
+    });
+  }
+
+  // ---------- drop bar: drag an image to the top of the page ----------
+
+  let dragImg = null;
+  const bar = document.createElement("div");
+  bar.className = "dock";
+  root.appendChild(bar);
+
+  async function openDock() {
+    const [f, rec] = await Promise.all([send({ type: "folders" }), send({ type: "recent" })]);
+    if (!dragImg) return;
+    bar.replaceChildren();
+    const head = document.createElement("div");
+    head.className = "dock-head";
+    head.textContent = "拖到这里存进 Picman";
+    bar.appendChild(head);
+    const targets = [];
+    const def = f.ok ? f.data.defaultFolder : "";
+    if (def) targets.push({ path: def, label: "默认 · " + (def === "/" ? "库根" : def.slice(1)) });
+    for (const p of rec.ok ? rec.data : []) if (p !== def && targets.length < 6) targets.push({ path: p, label: p === "/" ? "库根" : p.slice(1) });
+    targets.push({ path: "", label: "选择文件夹…" });
+    for (const t of targets) {
+      const d = document.createElement("div");
+      d.className = "slot" + (t.path ? "" : " more");
+      d.textContent = t.label;
+      d.addEventListener("dragenter", (e) => {
+        e.preventDefault();
+        d.classList.add("over");
+      });
+      d.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+      });
+      d.addEventListener("dragleave", () => d.classList.remove("over"));
+      d.addEventListener("drop", (e) => {
+        e.preventDefault();
+        const img = dragImg;
+        closeDock();
+        if (!img) return;
+        if (t.path) saveImage(img, { folder: t.path });
+        else toast.pickFirst(img);
+      });
+      bar.appendChild(d);
+    }
+    bar.classList.add("on");
+  }
+
+  function closeDock() {
+    dragImg = null;
+    bar.classList.remove("on");
+  }
+
+  addEventListener(
+    "dragstart",
+    (e) => {
+      if (!settings.dragDock) return;
+      const t = e.target;
+      const img = t instanceof HTMLImageElement ? t : t instanceof Element ? t.querySelector?.("img") : null;
+      if (!img || !(img.currentSrc || img.src) || img.getBoundingClientRect().width < 40) return;
+      dragImg = img;
+      hideButton();
+      openDock();
+    },
+    true,
+  );
+  addEventListener("dragend", closeDock, true);
+  addEventListener("drop", () => setTimeout(closeDock, 0), true);
+
+  // ---------- collect all images on the page ----------
+
+  function formatOf(url) {
+    const m = /^data:image\/([\w+.-]+)/i.exec(url);
+    let f = m ? m[1] : (/\.(jpe?g|png|webp|gif|svg|avif|bmp|heic)(?:$|[?#])/i.exec(url) || [])[1] || "";
+    if (!f) {
+      try {
+        f = new URL(url).searchParams.get("format") || new URL(url).searchParams.get("fm") || "";
+      } catch {}
+    }
+    f = f.toLowerCase().replace("jpeg", "jpg").replace("svg+xml", "svg");
+    return ["jpg", "png", "webp", "gif", "svg", "avif"].includes(f) ? f : "其他";
+  }
+
+  function pageImages() {
+    const seen = new Map();
+    const add = (url, el, w, h, img) => {
+      if (!url || url.startsWith("blob:")) return;
+      let abs;
+      try {
+        abs = new URL(url, location.href).href;
+      } catch {
+        return;
+      }
+      const prev = seen.get(abs);
+      if (prev) {
+        prev.w = Math.max(prev.w, w);
+        prev.h = Math.max(prev.h, h);
+        return;
+      }
+      seen.set(abs, { url: abs, el, img, w, h, format: formatOf(abs) });
+    };
+    for (const img of document.images) {
+      const cands = candidatesFor(img);
+      if (!cands.length) continue;
+      add(cands[0], img, img.naturalWidth, img.naturalHeight, img);
+      const it = seen.get(cands[0]);
+      if (it) it.candidates = cands;
+    }
+    const og = document.querySelector('meta[property="og:image"], meta[name="twitter:image"]')?.content;
+    if (og) add(og, null, 0, 0, null);
+    let n = 0;
+    for (const el of document.querySelectorAll("body *")) {
+      if (++n > 4000) break;
+      const bg = getComputedStyle(el).backgroundImage;
+      if (!bg || bg === "none") continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 60 || r.height < 60) continue;
+      for (const m of bg.matchAll(/url\(["']?([^"')]+)["']?\)/g)) add(m[1], el, 0, 0, null);
+    }
+    return [...seen.values()];
+  }
+
+  async function collectPage() {
+    if (root.querySelector(".panel-wrap")) return;
+    const items = pageImages();
+    const wrap = document.createElement("div");
+    wrap.className = "panel-wrap";
+    wrap.innerHTML = `<div class="panel">
+      <div class="p-head"><b>本页图片</b><span class="p-count"></span><span class="grow"></span>
+        <span class="seg sizes"></span><span class="seg fmts"></span>
+        <button class="act x close" title="关闭（Esc）">✕</button></div>
+      <div class="grid"></div>
+      <div class="p-foot"><button class="act all">全选</button><button class="act none">全不选</button>
+        <span class="grow p-hint">点图片选择，按住 Shift 连选</span>
+        <label class="p-folder">存到 <select></select></label>
+        <button class="primary save" disabled>保存</button></div></div>`;
+    root.appendChild(wrap);
+    const q = (x) => wrap.querySelector(x);
+    const grid = q(".grid");
+    const picked = new Set();
+    let minSide = 200;
+    let fmt = "全部";
+    let last = -1;
+    let shown = [];
+
+    // Sizes of images not yet known (backgrounds, lazy images) load as needed.
+    for (const it of items) {
+      if (it.w && it.h) continue;
+      const im = new Image();
+      im.onload = () => {
+        it.w = im.naturalWidth;
+        it.h = im.naturalHeight;
+        render();
+      };
+      im.src = it.url;
+    }
+
+    const seg = (box, opts, get, set) => {
+      box.replaceChildren();
+      for (const [v, label] of opts) {
+        const b = document.createElement("button");
+        b.className = "chip" + (get() === v ? " on" : "");
+        b.textContent = label;
+        b.addEventListener("click", () => {
+          set(v);
+          seg(box, opts, get, set);
+          render();
+        });
+        box.appendChild(b);
+      }
+    };
+    seg(q(".sizes"), [[0, "全部尺寸"], [200, "≥200"], [500, "≥500"], [1000, "≥1000"]], () => minSide, (v) => (minSide = v));
+    const fmts = ["全部", ...new Set(items.map((i) => i.format))];
+    seg(q(".fmts"), fmts.map((f) => [f, f === "全部" ? "全部格式" : f.toUpperCase()]), () => fmt, (v) => (fmt = v));
+
+    function visible(it) {
+      if (fmt !== "全部" && it.format !== fmt) return false;
+      if (!minSide) return true;
+      return Math.max(it.w, it.h) >= minSide;
+    }
+
+    let frameReq = 0;
+    function render() {
+      if (frameReq) return;
+      frameReq = requestAnimationFrame(() => {
+        frameReq = 0;
+        shown = items.filter(visible);
+        grid.replaceChildren();
+        shown.forEach((it, i) => {
+          const t = document.createElement("div");
+          t.className = "tile" + (picked.has(it) ? " on" : "");
+          const im = document.createElement("img");
+          im.src = it.url;
+          im.loading = "lazy";
+          const meta = document.createElement("span");
+          meta.className = "meta";
+          meta.textContent = (it.w ? `${it.w}×${it.h}` : "…") + " · " + it.format.toUpperCase();
+          const tick = document.createElement("span");
+          tick.className = "tick";
+          tick.textContent = "✓";
+          t.append(im, meta, tick);
+          t.addEventListener("click", (e) => {
+            if (e.shiftKey && last >= 0) {
+              const [a, b] = [Math.min(last, i), Math.max(last, i)];
+              const on = !picked.has(it);
+              for (let k = a; k <= b; k++) on ? picked.add(shown[k]) : picked.delete(shown[k]);
+            } else if (picked.has(it)) picked.delete(it);
+            else picked.add(it);
+            last = i;
+            render();
+          });
+          grid.appendChild(t);
+        });
+        if (!shown.length) {
+          const e = document.createElement("div");
+          e.className = "empty";
+          e.textContent = items.length ? "没有符合筛选的图片，试试放宽尺寸" : "这个页面上没有找到图片";
+          grid.appendChild(e);
+        }
+        const n = [...picked].filter(visible).length;
+        q(".p-count").textContent = `${shown.length} 张` + (shown.length !== items.length ? ` / 共 ${items.length}` : "");
+        const save = q(".save");
+        save.disabled = n === 0;
+        save.textContent = n ? `保存 ${n} 张` : "保存";
+      });
+    }
+
+    // Save folder: the default, or one picked here.
+    const sel = q(".p-folder select");
+    const f = await send({ type: "folders" });
+    if (f.ok) {
+      const def = f.data.defaultFolder;
+      if (!def) sel.append(new Option("请选择文件夹…", ""));
+      for (const fo of f.data.folders) sel.append(new Option(fo.path === "/" ? fo.name : fo.path.slice(1), fo.path));
+      sel.value = def || "";
+    } else {
+      q(".p-hint").textContent = f.error;
+    }
+
+    const close = () => {
+      wrap.remove();
+      removeEventListener("keydown", onKey, true);
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        close();
+      } else if ((e.metaKey || e.ctrlKey) && e.key === "a") {
+        e.preventDefault();
+        e.stopPropagation();
+        shown.forEach((it) => picked.add(it));
+        render();
+      }
+    };
+    addEventListener("keydown", onKey, true);
+    q(".close").addEventListener("click", close);
+    wrap.addEventListener("click", (e) => e.target === wrap && close());
+    q(".all").addEventListener("click", () => (shown.forEach((it) => picked.add(it)), render()));
+    q(".none").addEventListener("click", () => (picked.clear(), render()));
+    q(".save").addEventListener("click", async () => {
+      const folder = sel.value;
+      if (!folder) {
+        sel.focus();
+        q(".p-hint").textContent = "先选择要存到哪个文件夹";
+        return;
+      }
+      const list = [...picked].filter(visible);
+      close();
+      let done = 0;
+      let saved = 0;
+      let dup = 0;
+      let failed = "";
+      const thumbURL = list[0]?.url;
+      toast.note(`正在保存 0 / ${list.length}`, "存到 " + (folder === "/" ? "库根" : folder.slice(1)), thumbURL, { spin: true });
+      const work = list.slice();
+      const worker = async () => {
+        for (let it; (it = work.shift()); ) {
+          const r = await send({
+            type: "save",
+            candidates: it.candidates || [it.url],
+            pageUrl: location.href,
+            pageTitle: document.title,
+            filename: filenameFor(it.img, it.url),
+            folder,
+          });
+          done++;
+          if (r.ok) r.data.duplicate ? dup++ : saved++;
+          else failed = r.error;
+          toast.note(`正在保存 ${done} / ${list.length}`, "存到 " + (folder === "/" ? "库根" : folder.slice(1)), thumbURL, { spin: true });
+        }
+      };
+      await Promise.all([worker(), worker(), worker()]);
+      const where = folder === "/" ? "库根" : folder.slice(1);
+      const parts = [`${saved} 张已存到 ${where}`];
+      if (dup) parts.push(`${dup} 张之前存过`);
+      if (done - saved - dup) parts.push(`${done - saved - dup} 张失败`);
+      toast.note(saved ? "批量保存完成" : "没有保存新图片", parts.join("，") + (failed ? `（${failed}）` : ""), thumbURL, { error: !saved && !!failed, ms: 7000 });
+    });
+    render();
+  }
+
+  chrome.runtime.onMessage.addListener((msg, _s, reply) => {
+    const fn = { captureArea, captureVisible, collectPage }[msg.type];
+    if (!fn) return;
+    fn();
+    reply({ ok: true });
+  });
+
+  // ---------- styles for the parts above ----------
+
+  const extra = document.createElement("style");
+  extra.textContent = `
+.shade{position:fixed;inset:0;pointer-events:auto;cursor:crosshair;background:rgba(0,0,0,.28)}
+.shade.dragging{background:transparent}
+.sel{position:fixed;display:none;outline:1.5px solid #fff;box-shadow:0 0 0 100vmax rgba(0,0,0,.35)}
+.dim{position:absolute;left:0;top:-24px;background:#1f4fe0;color:#fff;font-size:11px;padding:2px 6px;border-radius:4px;white-space:nowrap}
+.tip{position:fixed;top:16px;left:50%;transform:translateX(-50%);background:rgba(24,24,27,.9);color:#fff;padding:7px 14px;border-radius:18px;font-size:12.5px}
+.tip kbd{font:11px ui-monospace,monospace;border:1px solid rgba(255,255,255,.3);border-radius:4px;padding:0 4px}
+.dock{position:fixed;top:-80px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:8px;padding:10px 12px;
+  background:rgba(24,24,27,.92);color:#fff;border-radius:14px;box-shadow:0 12px 36px rgba(0,0,0,.35);pointer-events:auto;
+  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);transition:top .18s ease-out;max-width:calc(100vw - 40px)}
+.dock.on{top:14px}
+.dock-head{font-weight:600;font-size:12.5px;color:#a1a1aa;padding:0 6px 0 2px;white-space:nowrap}
+.slot{min-width:92px;max-width:180px;height:56px;display:flex;align-items:center;justify-content:center;padding:0 12px;border-radius:10px;
+  border:1.5px dashed rgba(255,255,255,.28);font-size:12.5px;font-weight:600;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.slot.more{color:#a1a1aa;font-weight:500}
+.slot.over{border-style:solid;border-color:#4f8dff;background:rgba(79,141,255,.22);color:#fff}
+.panel-wrap{position:fixed;inset:0;background:rgba(0,0,0,.45);pointer-events:auto;display:flex;align-items:center;justify-content:center}
+.panel{width:min(1100px,calc(100vw - 48px));height:min(780px,calc(100vh - 48px));display:flex;flex-direction:column;
+  background:#18181b;color:#f4f4f5;border-radius:16px;box-shadow:0 24px 64px rgba(0,0,0,.5);overflow:hidden}
+.p-head,.p-foot{display:flex;align-items:center;gap:10px;padding:12px 16px;flex:none}
+.p-head{border-bottom:1px solid rgba(255,255,255,.08)}
+.p-head b{font-size:15px}
+.p-count{color:#a1a1aa;font-size:12px}
+.grow{flex:1}
+.seg{display:flex;gap:2px;background:rgba(255,255,255,.06);padding:2px;border-radius:8px}
+.chip{border:0;background:none;color:#d4d4d8;height:24px;padding:0 9px;border-radius:6px;font-size:12px;cursor:pointer}
+.chip.on{background:#3f3f46;color:#fff}
+.grid{flex:1;overflow:auto;padding:14px 16px;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;align-content:start}
+.tile{position:relative;aspect-ratio:1;border-radius:10px;background:#27272a;overflow:hidden;cursor:pointer;outline:2px solid transparent;outline-offset:-2px}
+.tile img{width:100%;height:100%;object-fit:contain}
+.tile:hover{outline-color:rgba(255,255,255,.25)}
+.tile.on{outline:3px solid #4f8dff}
+.meta{position:absolute;left:6px;bottom:6px;background:rgba(0,0,0,.6);color:#e4e4e7;font-size:10.5px;padding:1px 6px;border-radius:4px}
+.tick{position:absolute;right:7px;top:7px;width:20px;height:20px;border-radius:50%;border:1.5px solid rgba(255,255,255,.7);background:rgba(0,0,0,.25);
+  color:transparent;font-size:12px;display:flex;align-items:center;justify-content:center}
+.tile.on .tick{background:#2563eb;border-color:#2563eb;color:#fff}
+.empty{grid-column:1/-1;text-align:center;color:#71717a;padding:60px 0}
+.p-foot{border-top:1px solid rgba(255,255,255,.08)}
+.p-hint{color:#71717a;font-size:12px}
+.p-folder{display:flex;align-items:center;gap:6px;color:#a1a1aa;font-size:12px}
+.p-folder select{height:28px;min-width:160px;max-width:260px;border-radius:6px;background:#27272a;color:#fff;border:1px solid rgba(255,255,255,.14);padding:0 6px}
+.primary{border:0;height:30px;padding:0 16px;border-radius:8px;background:#2563eb;color:#fff;font-weight:600;cursor:pointer}
+.primary:disabled{background:#3f3f46;color:#a1a1aa;cursor:default}
+`;
+  root.appendChild(extra);
 })();

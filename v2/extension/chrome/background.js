@@ -90,6 +90,10 @@ async function remember(folder) {
 async function buildMenus() {
   await chrome.contextMenus.removeAll();
   const { recent = [] } = await chrome.storage.local.get("recent");
+  chrome.contextMenus.create({ id: "area", title: "截取区域到 Picman", contexts: ["page", "selection", "link"] });
+  chrome.contextMenus.create({ id: "visible", title: "截取可见页面到 Picman", contexts: ["page", "selection", "link"] });
+  chrome.contextMenus.create({ id: "collect", title: "采集本页所有图片…", contexts: ["page", "selection", "link", "image"] });
+  chrome.contextMenus.create({ id: "sep0", type: "separator", contexts: ["image"] });
   chrome.contextMenus.create({ id: "save", title: "保存图片到 Picman", contexts: ["image"] });
   chrome.contextMenus.create({ id: "saveTo", title: "保存图片到…", contexts: ["image"] });
   for (const f of recent) {
@@ -105,7 +109,24 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes.recent) buildMenus();
 });
 
+// tell asks the page's content script to do something, injecting it first in
+// a tab opened before the extension was installed or reloaded.
+async function tell(tabId, msg) {
+  try {
+    return await chrome.tabs.sendMessage(tabId, msg, { frameId: 0 });
+  } catch {
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["content.js"] });
+    return await chrome.tabs.sendMessage(tabId, msg, { frameId: 0 });
+  }
+}
+
+const pageActions = { area: "captureArea", visible: "captureVisible", collect: "collectPage" };
+
 chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (tab?.id && pageActions[info.menuItemId]) {
+    tell(tab.id, { type: pageActions[info.menuItemId] }).catch(() => {});
+    return;
+  }
   if (!tab?.id || !info.srcUrl) return;
   let mode = "save";
   let folder = "";
@@ -119,8 +140,21 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   });
 });
 
-chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+chrome.commands.onCommand.addListener(async (command, tab) => {
+  const type = { "capture-area": "captureArea", "collect-page": "collectPage" }[command];
+  if (type && tab?.id) tell(tab.id, { type }).catch(() => {});
+});
+
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   const run = {
+    // The visible part of the sender's tab, as a PNG data URL.
+    capture: () => chrome.tabs.captureVisibleTab(sender.tab?.windowId, { format: "png" }),
+    // From the popup: run a page action in the active tab.
+    page: async () => {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab?.id || !/^https?:/.test(tab.url || "")) throw new Error("这个页面不能采集，请在普通网页上使用");
+      return tell(tab.id, { type: msg.action });
+    },
     save: () => save(msg),
     folders: () => api("/folders"),
     status: () => api("/status"),
