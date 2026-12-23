@@ -450,28 +450,32 @@ func (a *AppState) webFolderOptions() []string {
 	return out
 }
 
-func (a *AppState) bridgeStatusText() string {
-	if a.bridgeErr != nil {
-		return fmt.Sprintf("无法监听 127.0.0.1:%d，扩展连不上 Picman：%v", bridgePort, a.bridgeErr)
-	}
-	return "导出后在 Chrome 打开 chrome://extensions，开启「开发者模式」，点「加载已解压的扩展程序」并选择导出的文件夹"
-}
-
-// exportExtension writes the bundled extension next to the app settings, so
-// the unpacked extension Chrome loads survives app updates, and shows it.
-func (a *AppState) exportExtension() {
-	dir := filepath.Join(filepath.Dir(a.settingsPath), "BrowserExtension")
-	if a.settingsPath == "" {
-		home, _ := os.UserHomeDir()
-		dir = filepath.Join(home, "Library", "Application Support", "app.picman.desktop", "BrowserExtension")
-	}
-	out, err := extension.WriteChrome(dir)
+// downloadExtension saves the bundled extension as a zip in Downloads, to
+// install here or pass to another computer, and shows it.
+func (a *AppState) downloadExtension() {
+	home, err := os.UserHomeDir()
 	if err != nil {
-		a.ToastError("导出扩展", err)
+		a.ToastError("下载插件", err)
+		return
+	}
+	out, err := extension.SaveZip(filepath.Join(home, "Downloads"))
+	if err != nil {
+		a.ToastError("下载插件", err)
 		return
 	}
 	_ = darwin.RevealInFinder(out)
 	if a.ctx != nil {
-		a.ctx.Toast("扩展已导出到 " + out)
+		a.ctx.Toast("已下载到「下载」文件夹：" + filepath.Base(out))
 	}
+}
+
+// exportExtension shows the plugin folder in Finder, writing it first if
+// needed.
+func (a *AppState) exportExtension() {
+	out, err := a.ensureExtension()
+	if err != nil {
+		a.ToastError("打开插件文件夹", err)
+		return
+	}
+	_ = darwin.RevealInFinder(out)
 }

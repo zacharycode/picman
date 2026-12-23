@@ -130,8 +130,49 @@ func TestNativePages(t *testing.T) {
 	shot("settings")
 	click("设置-资源库")
 	shot("settings-lib")
+	click("设置-浏览器插件")
+	shot("settings-extension")
 	click("设置-识别与关于")
 	shot("settings-about")
+	// A click on a blank part of the panel keeps it open; outside closes it.
+	click("设置-外部文件夹")
+	if r, ok := v.Find("设置面板"); !ok {
+		t.Fatal("no settings panel")
+	} else {
+		v.ClickAt(ui.Point{X: r.X + r.W - 40, Y: r.Y + r.H - 30})
+		v.Advance(time.Millisecond * 30)
+		if a.activeModal.Peek() != ModalSettings {
+			t.Fatal("blank click inside settings closed it")
+		}
+		v.ClickAt(ui.Point{X: 4, Y: 4})
+		v.Advance(time.Millisecond * 30)
+		if a.activeModal.Peek() != ModalNone {
+			t.Fatal("click outside settings did not close it")
+		}
+	}
+	click("偏好设置")
+	click("设置-通用")
+	v.Key(0, ui.KeyEscape)
+	v.Advance(time.Millisecond * 30)
+	// The same for a dialog.
+	a.activeModal.Set(ModalNewFolder)
+	v.Advance(time.Millisecond * 30)
+	if r, ok := v.Find("新建文件夹"); !ok {
+		t.Fatal("no new-folder dialog")
+	} else {
+		// The title spans the card; its right end is blank space.
+		v.ClickAt(ui.Point{X: r.X + r.W - 10, Y: r.Y + 4})
+		v.Advance(time.Millisecond * 30)
+		if a.activeModal.Peek() != ModalNewFolder {
+			t.Fatal("blank click inside a dialog closed it")
+		}
+		v.ClickAt(ui.Point{X: 4, Y: 4})
+		v.Advance(time.Millisecond * 30)
+		if a.activeModal.Peek() != ModalNone {
+			t.Fatal("click outside a dialog did not close it")
+		}
+	}
+	click("偏好设置")
 	click("设置-通用")
 	v.Key(0, ui.KeyEscape)
 	v.Advance(time.Millisecond * 30)

@@ -10,6 +10,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"picman"
+	"picman/extension"
 	"picman/internal/darwin"
 )
 
@@ -91,6 +92,11 @@ func (a *AppState) renderSettingsDrawer() {
 				s.Overflow(s.Clip),
 				popIn,
 			).
+			OnPressOutside(func() {
+				if a.activeModal.Peek() == ModalSettings {
+					a.activeModal.Set(ModalNone)
+				}
+			}).
 			Children(func() {
 				// ── Left macOS Settings Navigation Sidebar ──
 				ui.Column().
@@ -156,6 +162,7 @@ func (a *AppState) renderSettingsDrawer() {
 						navItem("library", "FolderOpen", "资源库")
 						navItem("external", "FolderOpen", "外部文件夹")
 						navItem("record", "Video", "录屏")
+						navItem("extension", "Puzzle", "浏览器插件")
 						navItem("about", "ScanText", "识别与关于")
 
 						ui.Spacer()
@@ -184,6 +191,8 @@ func (a *AppState) renderSettingsDrawer() {
 									return "录屏"
 								case "external":
 									return "外部文件夹"
+								case "extension":
+									return "浏览器插件"
 								case "about":
 									return "文字识别与关于"
 								default:
@@ -206,6 +215,8 @@ func (a *AppState) renderSettingsDrawer() {
 									a.renderSettingsRecordTab()
 								case "external":
 									a.renderSettingsExternalTab()
+								case "extension":
+									a.renderSettingsExtensionTab()
 								case "about":
 									a.renderSettingsAboutTab()
 								default:
@@ -260,23 +271,6 @@ func (a *AppState) renderSettingsGeneralTab() {
 			ui.Checkbox(a.collector, "").Label("启用图片采集")
 		})
 
-		cur := a.webFolder()
-		if cur == "" {
-			cur = webFolderUnset
-		}
-		webFolder := ui.NewSignal(cur)
-		ui.Watch(webFolder.Get, func(now, _ string) {
-			if now != "" && now != webFolderUnset && now != a.webFolder() {
-				a.setWebFolder(now)
-			}
-		})
-		a.settingsRow("浏览器默认保存到", "Chrome / Edge 扩展采集的图片直接存进这里，存完可在网页上改文件夹或撤销", true, func() {
-			ui.Select(webFolder, a.webFolderOptions()).Style(s.Width(150), s.Height(28))
-		})
-		a.settingsRow("浏览器扩展", a.bridgeStatusText(), true, func() {
-			a.action("导出扩展…", "", a.exportExtension)
-		})
-
 		a.settingsRow("方向键切图", "在画廊网格中切换选中素材的方向", true, func() {
 			ui.Select(a.axis, []string{"左右键", "上下键"}).Style(s.Width(112), s.Height(28))
 		})
@@ -298,6 +292,67 @@ func (a *AppState) renderSettingsGeneralTab() {
 	})
 
 	ui.Text("快捷键：⌘K 命令面板 · ⌘F 搜索 · Space 预览 · ⌘\\ 侧边栏 · ⌘I 信息栏 · ⌘±/0 缩放").
+		Style(s.FontSize(11), s.TextColor(tok.Muted), s.Padding(0, 2))
+}
+
+func (a *AppState) renderSettingsExtensionTab() {
+	tok := a.tokens()
+
+	dir, dirErr := a.ensureExtension()
+	a.settingsGroup("插件文件夹", func() {
+		sub := "Picman 每次启动都会把插件更新到这个文件夹，位置固定不变"
+		if dirErr != nil {
+			sub = "插件文件夹写入失败：" + dirErr.Error()
+		}
+		a.settingsRow("Picman 采集 "+extension.Version(), sub, true, func() {
+			a.action("在 Finder 中显示", "FolderOpen", a.exportExtension).Style(s.Height(28), s.Padding(0, 12))
+		})
+		a.settingsRow("位置", dir, true, func() {
+			a.action("复制路径", "Copy", func() {
+				a.ctx.WriteClipboard(dir)
+				a.Toast("已复制插件文件夹路径")
+			}).Style(s.Height(28), s.Padding(0, 12))
+		})
+		ui.Column().Style(s.Width(s.Fill), s.Padding(12, 14), s.Gap(6)).Children(func() {
+			ui.Text("第一次安装").Style(s.FontSize(12.5), s.FontWeight(s.Weight(500)), s.TextColor(tok.TextStrong))
+			for _, step := range []string{
+				"1. 在 Chrome 地址栏打开 chrome://extensions（Edge 为 edge://extensions），开启右上角「开发者模式」",
+				"2. 点「加载已解压的扩展程序」，在选择窗口按 ⌘⇧G，粘贴上面复制的路径，回车后点「选择」",
+			} {
+				ui.Text(step).Style(s.FontSize(11.5), s.TextColor(tok.Text2), s.Width(s.Fill))
+			}
+			ui.Text("以后更新").Style(s.FontSize(12.5), s.FontWeight(s.Weight(500)), s.TextColor(tok.TextStrong), s.Margin(6, 0, 0, 0))
+			ui.Text("重新安装 Picman 并打开一次，再到 chrome://extensions 点 Picman 采集上的刷新按钮即可，不用重新加载").
+				Style(s.FontSize(11.5), s.TextColor(tok.Text2), s.Width(s.Fill))
+		})
+	})
+
+	a.settingsGroup("其他电脑", func() {
+		a.settingsRow("下载插件安装包", "存一份 zip 到「下载」文件夹，可以拿到没有装 Picman 的电脑上使用", true, func() {
+			a.action("下载插件", "Download", a.downloadExtension).Style(s.Height(28), s.Padding(0, 12))
+		})
+	})
+
+	a.settingsGroup("采集", func() {
+		cur := a.webFolder()
+		if cur == "" {
+			cur = webFolderUnset
+		}
+		webFolder := ui.NewSignal(cur)
+		ui.Watch(webFolder.Get, func(now, _ string) {
+			if now != "" && now != webFolderUnset && now != a.webFolder() {
+				a.setWebFolder(now)
+			}
+		})
+		a.settingsRow("默认保存到", "插件采集的图片直接存进这里，存完可在网页上改文件夹或撤销", a.bridgeErr != nil, func() {
+			ui.Select(webFolder, a.webFolderOptions()).Style(s.Width(150), s.Height(28))
+		})
+		if a.bridgeErr != nil {
+			a.settingsRow("插件连不上 Picman", fmt.Sprintf("无法监听 127.0.0.1:%d：%v", bridgePort, a.bridgeErr), false, nil)
+		}
+	})
+
+	ui.Text("使用时请保持 Picman 打开，并在「通用」中启用图片采集。").
 		Style(s.FontSize(11), s.TextColor(tok.Muted), s.Padding(0, 2))
 }
 

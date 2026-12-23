@@ -17,9 +17,10 @@ func (a *AppState) renderModals() {
 		ui.ZStack().
 			Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0), s.Align(s.Center), s.Justify(s.Center)).
 			Children(func() {
+				// The panel closes on a press outside it; a click on its own
+				// blank space must not reach the backdrop.
 				ui.Box().
-					Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGBA(0, 0, 0, 0.28)), backdropFade).
-					OnClick(func() { a.activeModal.Set(ModalNone) })
+					Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGBA(0, 0, 0, 0.28)), backdropFade)
 				a.renderSettingsDrawer()
 			})
 	})
@@ -33,103 +34,110 @@ func (a *AppState) renderModals() {
 			Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0), s.Align(s.Center), s.Justify(s.Center)).
 			Children(func() {
 				ui.Box().
-					Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGBA(0, 0, 0, 0.50)), backdropFade).
-					OnClick(a.closeDialog)
+					Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGBA(0, 0, 0, 0.50)), backdropFade)
 
-				ui.Dynamic(func() {
-					switch a.activeModal.Get() {
-					case ModalJobReport:
-						a.renderJobReport()
-					case ModalSmartFolder:
-						a.renderSmartFolderModal()
-					case ModalExport:
-						a.renderExportModal()
-					case ModalCompress:
-						a.renderCompressModal()
-					case ModalCompressReport:
-						a.renderCompressReport()
-					case ModalEmpty:
-						a.modalCard(380, func() {
-							ui.Text("清空回收站？").Style(s.FontSize(14), s.FontWeight(s.Bold))
-							hint(fmt.Sprintf("将永久删除回收站中的 %d 个文件。此操作无法撤销。", len(a.trashItems)))
-							line(func() {
-								ui.Spacer()
-								a.action("取消", "", a.closeDialog)
-								a.action("永久删除", "trash", func() { a.closeDialog(); a.EmptyTrash() })
+				// A dialog closes on a press outside it, never on a click on
+				// its own blank space.
+				ui.Box().OnPressOutside(func() {
+					if m := a.activeModal.Peek(); m != ModalNone && m != ModalSettings {
+						a.closeDialog()
+					}
+				}).Children(func() {
+					ui.Dynamic(func() {
+						switch a.activeModal.Get() {
+						case ModalJobReport:
+							a.renderJobReport()
+						case ModalSmartFolder:
+							a.renderSmartFolderModal()
+						case ModalExport:
+							a.renderExportModal()
+						case ModalCompress:
+							a.renderCompressModal()
+						case ModalCompressReport:
+							a.renderCompressReport()
+						case ModalEmpty:
+							a.modalCard(380, func() {
+								ui.Text("清空回收站？").Style(s.FontSize(14), s.FontWeight(s.Bold))
+								hint(fmt.Sprintf("将永久删除回收站中的 %d 个文件。此操作无法撤销。", len(a.trashItems)))
+								line(func() {
+									ui.Spacer()
+									a.action("取消", "", a.closeDialog)
+									a.action("永久删除", "trash", func() { a.closeDialog(); a.EmptyTrash() })
+								})
 							})
-						})
-					case ModalPrompt:
-						a.modalCard(440, func() {
-							ui.Text("生成缩略图").Style(s.FontSize(14), s.FontWeight(s.Bold))
-							hint("这个资源库尚未生成缩略图。选择文件夹，或为整个资源库生成缩略图。")
-							a.folderChecks(200)
-							line(func() {
-								a.action("稍后", "", a.closeDialog)
-								ui.Spacer()
-								a.action("生成所选", "", func() { a.closeDialog(); a.generate(a.checkedFolders, false, false, false) }).Disabled(func() bool { _ = a.folderRev.Get(); return len(a.checkedFolders) == 0 })
-								ui.PrimaryButton("生成全部").OnClick(func() { a.closeDialog(); a.StartThumbnailGeneration(false, false) })
+						case ModalPrompt:
+							a.modalCard(440, func() {
+								ui.Text("生成缩略图").Style(s.FontSize(14), s.FontWeight(s.Bold))
+								hint("这个资源库尚未生成缩略图。选择文件夹，或为整个资源库生成缩略图。")
+								a.folderChecks(200)
+								line(func() {
+									a.action("稍后", "", a.closeDialog)
+									ui.Spacer()
+									a.action("生成所选", "", func() { a.closeDialog(); a.generate(a.checkedFolders, false, false, false) }).Disabled(func() bool { _ = a.folderRev.Get(); return len(a.checkedFolders) == 0 })
+									ui.PrimaryButton("生成全部").OnClick(func() { a.closeDialog(); a.StartThumbnailGeneration(false, false) })
+								})
 							})
-						})
-					case ModalBatch:
-						a.modalBatch()
-					case ModalMove:
-						a.modalMovePicker()
-					case ModalRename:
-						a.modalSimpleInput("重命名素材", "输入新文件名（留空扩展名保留原扩展名）", func(val string) {
-							if _, idx := a.PrimaryAsset(); idx >= 0 && a.catalog != nil {
-								if err := a.catalog.RenameAsset(idx, val); err != nil {
-									a.ToastError("重命名", err)
+						case ModalBatch:
+							a.modalBatch()
+						case ModalMove:
+							a.modalMovePicker()
+						case ModalRename:
+							a.modalSimpleInput("重命名素材", "输入新文件名（留空扩展名保留原扩展名）", func(val string) {
+								if _, idx := a.PrimaryAsset(); idx >= 0 && a.catalog != nil {
+									if err := a.catalog.RenameAsset(idx, val); err != nil {
+										a.ToastError("重命名", err)
+										return
+									}
+									a.RecomputeFilter()
+									a.libraryRev.Update(func(v uint64) uint64 { return v + 1 })
+									a.saveCatalog(a.catalog)
+									a.autoThumbnails()
+									for pos, i := range a.visibleIdx {
+										if i == idx {
+											a.SelectSingle(pos)
+											break
+										}
+									}
+									a.Toast("重命名成功")
+								}
+							})
+						case ModalNewFolder:
+							a.modalSimpleInput("新建文件夹", "输入新文件夹名称", func(val string) {
+								if a.catalog == nil {
 									return
 								}
-								a.RecomputeFilter()
-								a.libraryRev.Update(func(v uint64) uint64 { return v + 1 })
-								a.saveCatalog(a.catalog)
-								a.autoThumbnails()
-								for pos, i := range a.visibleIdx {
-									if i == idx {
-										a.SelectSingle(pos)
-										break
-									}
+								if created, err := a.catalog.CreateFolder(a.activeFolder.Peek(), val); err != nil {
+									a.ToastError("创建", err)
+								} else {
+									a.activeFolder.Set(created)
+									a.libraryRev.Update(func(v uint64) uint64 { return v + 1 })
+									a.Toast("已创建文件夹：" + created)
 								}
-								a.Toast("重命名成功")
-							}
-						})
-					case ModalNewFolder:
-						a.modalSimpleInput("新建文件夹", "输入新文件夹名称", func(val string) {
-							if a.catalog == nil {
-								return
-							}
-							if created, err := a.catalog.CreateFolder(a.activeFolder.Peek(), val); err != nil {
-								a.ToastError("创建", err)
-							} else {
-								a.activeFolder.Set(created)
-								a.libraryRev.Update(func(v uint64) uint64 { return v + 1 })
-								a.Toast("已创建文件夹：" + created)
-							}
-						})
-					case ModalRenameDir:
-						a.modalSimpleInput("重命名文件夹", "输入新的文件夹名称", func(val string) {
-							if a.catalog == nil {
-								return
-							}
-							if renamed, err := a.catalog.RenameFolder(a.activeFolder.Peek(), val); err != nil {
-								a.ToastError("重命名", err)
-							} else {
-								a.activeFolder.Set(renamed)
-								a.RecomputeFilter()
-								a.libraryRev.Update(func(v uint64) uint64 { return v + 1 })
-								a.saveCatalog(a.catalog)
-								a.autoThumbnails()
-								a.Toast("文件夹已重命名为：" + renamed)
-							}
-						})
-					case ModalCollect:
-						a.modalCollect()
-					case ModalOCR:
-						a.modalOCR()
-					case ModalRecordAccess:
-						a.modalRecordAccess()
-					}
+							})
+						case ModalRenameDir:
+							a.modalSimpleInput("重命名文件夹", "输入新的文件夹名称", func(val string) {
+								if a.catalog == nil {
+									return
+								}
+								if renamed, err := a.catalog.RenameFolder(a.activeFolder.Peek(), val); err != nil {
+									a.ToastError("重命名", err)
+								} else {
+									a.activeFolder.Set(renamed)
+									a.RecomputeFilter()
+									a.libraryRev.Update(func(v uint64) uint64 { return v + 1 })
+									a.saveCatalog(a.catalog)
+									a.autoThumbnails()
+									a.Toast("文件夹已重命名为：" + renamed)
+								}
+							})
+						case ModalCollect:
+							a.modalCollect()
+						case ModalOCR:
+							a.modalOCR()
+						case ModalRecordAccess:
+							a.modalRecordAccess()
+						}
+					})
 				})
 			})
 	})

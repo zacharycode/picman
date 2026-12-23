@@ -161,7 +161,7 @@ type AppState struct {
 	folderSearchOpen *ui.Signal[bool]
 	emojiOpen        *ui.Signal[bool]
 	activeModal      *ui.Signal[ActiveModal]
-	settingsTab      *ui.Signal[string] // "general" | "library" | "about"
+	settingsTab      *ui.Signal[string] // "general" | "library" | "record" | "extension" | "about"
 	paletteOpen      *ui.Signal[bool]
 	paletteQuery     *ui.Signal[string]
 	paletteIdx       *ui.Signal[int]

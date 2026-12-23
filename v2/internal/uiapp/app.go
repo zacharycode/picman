@@ -18,6 +18,7 @@ func (a *AppState) View() {
 	a.ctx = ui.Current()
 	a.ApplyTheme()
 	a.startBridge()
+	go func() { _, _ = a.ensureExtension() }()
 
 	a.lightbox.InitAnimations()
 	a.bindWorkspace()
