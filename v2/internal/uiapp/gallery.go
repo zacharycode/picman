@@ -1461,8 +1461,9 @@ func (g *GalleryState) Render() {
 						if err != nil {
 							return transfer.Data{}
 						}
+						g.drawDragPicture()
 						return data
-					}).
+					}, g.dragOptions()).
 					ContextMenu(func(m *ui.Menu) {
 						count := len(g.app.selectedSet)
 						if count == 0 {

@@ -103,6 +103,7 @@ type AppState struct {
 	watchCancel    context.CancelFunc
 	thumbCancel    context.CancelFunc
 	prefsMu        sync.Mutex
+	extDone        chan struct{} // closed once the plugin is written at start
 	prefsTimer     *time.Timer
 	scanSeq        uint64
 
@@ -395,6 +396,9 @@ func (a *AppState) AttachWindow(w *mygo.Window) {
 }
 
 func (a *AppState) Close() {
+	if a.extDone != nil {
+		<-a.extDone
+	}
 	a.closeTextIndex()
 	if a.ocrCancel != nil {
 		a.ocrCancel()
@@ -454,7 +458,9 @@ func (a *AppState) ScheduleSavePrefs() {
 	caps := a.showCaptions.Peek()
 	a.prefs.InspectorVisible = &insp
 	a.prefs.ShowCaptions = &caps
-	a.prefs.ViewMode = string(a.viewMode.Peek())
+	def, byFolder := a.views().saved()
+	a.prefs.ViewMode = string(def)
+	a.prefs.FolderViews = byFolder
 	a.prefs.ThumbSize = a.tileSize.Peek()
 	a.prefs.ThemePref = a.themePref.Peek()
 	a.prefs.ActiveFolder = a.activeFolder.Peek()
@@ -1393,8 +1399,10 @@ func (a *AppState) OpenSettings() {
 	a.activeModal.Set(ModalSettings)
 }
 
+// SetViewMode shows the current folder in mode, which it keeps.
 func (a *AppState) SetViewMode(mode ViewMode) {
 	a.viewMode.Set(mode)
+	a.views().set(a.viewKey(), mode)
 	a.ScheduleSavePrefs()
 }
 

@@ -38,6 +38,7 @@ type AppSettings struct {
 	ThumbSize           float64                    `json:"thumbSize,omitempty"`
 	ThumbnailQuality    string                     `json:"thumbnailQuality,omitempty"`
 	ViewMode            string                     `json:"viewMode,omitempty"`
+	FolderViews         map[string]string          `json:"folderViews,omitempty"` // the view of each folder shown in one other than ViewMode
 	WebCollectFolder    string                     `json:"webCollectFolder,omitempty"`
 	WebCollectChosen    bool                       `json:"webCollectChosen,omitempty"` // the user picked WebCollectFolder (it was once a default)
 	ScreenRecording     *ScreenRecordingPrefs      `json:"screenRecording,omitempty"`
@@ -169,6 +170,8 @@ func (s *AppSettings) UnmarshalJSON(data []byte) error {
 			_ = json.Unmarshal(v, &s.ThumbnailQuality)
 		case "viewMode":
 			_ = json.Unmarshal(v, &s.ViewMode)
+		case "folderViews":
+			_ = json.Unmarshal(v, &s.FolderViews)
 		case "webCollectFolder":
 			_ = json.Unmarshal(v, &s.WebCollectFolder)
 		case "webCollectChosen":
@@ -261,6 +264,9 @@ func (s AppSettings) MarshalJSON() ([]byte, error) {
 	}
 	if s.ViewMode != "" {
 		out["viewMode"] = s.ViewMode
+	}
+	if len(s.FolderViews) > 0 {
+		out["folderViews"] = s.FolderViews
 	}
 	if s.ScreenRecording != nil {
 		out["screenRecording"] = s.ScreenRecording

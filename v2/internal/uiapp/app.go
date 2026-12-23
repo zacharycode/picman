@@ -18,7 +18,12 @@ func (a *AppState) View() {
 	a.ctx = ui.Current()
 	a.ApplyTheme()
 	a.startBridge()
-	go func() { _, _ = a.ensureExtension() }()
+	extDone := make(chan struct{})
+	a.extDone = extDone
+	go func() {
+		defer close(extDone)
+		_, _ = a.ensureExtension()
+	}()
 
 	a.lightbox.InitAnimations()
 	a.bindWorkspace()
@@ -35,6 +40,8 @@ func (a *AppState) View() {
 			a.FlushPrefs()
 		}
 	})
+
+	a.followFolderViews()
 
 	// Reactive filter recomputation whenever any filter or sort signal changes
 	ui.WatchFunc(func() bool {
