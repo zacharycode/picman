@@ -155,11 +155,11 @@
 <style>
 :host{all:initial}
 *{box-sizing:border-box;font:13px/1.35 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;}
-.btn{position:fixed;display:none;align-items:center;gap:5px;height:30px;padding:0 12px 0 9px;border:0;border-radius:15px;
-  background:linear-gradient(#4f8dff,#1f4fe0);color:#fff;font-weight:600;font-size:12.5px;cursor:pointer;pointer-events:auto;
-  box-shadow:0 2px 10px rgba(0,0,0,.25);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
-.btn:hover{filter:brightness(1.08)}
-.btn svg{width:14px;height:14px}
+.btn{position:fixed;display:none;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border:0;border-radius:50%;
+  background:rgba(0,0,0,.28);color:rgba(255,255,255,.92);cursor:pointer;pointer-events:auto;opacity:.75;
+  box-shadow:0 0 0 .5px rgba(255,255,255,.25);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);transition:opacity .12s,background .12s}
+.btn:hover{opacity:1;background:rgba(37,99,235,.85)}
+.btn svg{width:13px;height:13px}
 .toast{position:fixed;right:18px;bottom:18px;width:316px;display:none;flex-direction:column;pointer-events:auto;
   background:rgba(28,28,31,.94);color:#f4f4f5;border-radius:12px;box-shadow:0 10px 32px rgba(0,0,0,.35);
   backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);overflow:hidden;animation:in .16s ease-out}
@@ -186,7 +186,7 @@
 .spin{width:14px;height:14px;border:2px solid #52525b;border-top-color:#fff;border-radius:50%;animation:sp .7s linear infinite;flex:none}
 @keyframes sp{to{transform:rotate(360deg)}}
 </style>
-<button class="btn" title="保存到 Picman（也可以 ⌥+点击图片，或把图片拖到页面顶部）"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg><span>存到 Picman</span></button>
+<button class="btn" title="保存到 Picman" aria-label="保存到 Picman"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg></button>
 <div class="toast"><div class="row"><img class="thumb" alt=""><div class="text"><div class="title"></div><div class="sub"></div></div><span class="actions"></span></div>
 <div class="picker"><input placeholder="搜索文件夹，回车新建" spellcheck="false"><div class="list"></div></div></div>`;
   (document.body || document.documentElement).appendChild(host);
@@ -219,8 +219,8 @@
     }
     hovered = img;
     const r = img.getBoundingClientRect();
-    const top = Math.max(r.top, 0) + 8;
-    const right = Math.min(r.right, innerWidth) - 8;
+    const top = Math.max(r.top, 0) + 6;
+    const right = Math.min(r.right, innerWidth) - 6;
     btn.style.display = "flex";
     btn.style.top = top + "px";
     btn.style.left = right - btn.offsetWidth + "px";

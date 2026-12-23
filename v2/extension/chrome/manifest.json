@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Picman 采集",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "把网页图片存进 Picman 资源库：悬停保存、拖到顶部保存栏、截取区域、批量采集整页图片，并记住来源网页。",
   "minimum_chrome_version": "116",
   "icons": {
