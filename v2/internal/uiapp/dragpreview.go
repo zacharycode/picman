@@ -69,16 +69,17 @@ func (g *GalleryState) drawDragPicture() {
 	if a.catalog == nil {
 		return
 	}
+	// selectedSet holds positions in the grid; the one pressed shows in front.
 	var idx []int
-	if p := a.primaryVis.Peek(); p >= 0 && p < len(a.visibleIdx) && a.selectedSet[a.visibleIdx[p]] {
+	if p := a.primaryVis.Peek(); p >= 0 && p < len(a.visibleIdx) && a.selectedSet[p] {
 		idx = append(idx, a.visibleIdx[p])
 	}
-	for _, vi := range a.visibleIdx {
+	for _, ci := range a.SelectedCatalogIndices() {
 		if len(idx) >= dragStack {
 			break
 		}
-		if a.selectedSet[vi] && (len(idx) == 0 || idx[0] != vi) {
-			idx = append(idx, vi)
+		if len(idx) == 0 || idx[0] != ci {
+			idx = append(idx, ci)
 		}
 	}
 	if len(idx) == 0 {

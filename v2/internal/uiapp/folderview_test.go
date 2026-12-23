@@ -103,14 +103,27 @@ func TestDragShowsTheChosenImages(t *testing.T) {
 		v.Advance(50 * time.Millisecond)
 		time.Sleep(10 * time.Millisecond)
 	}
-	a.SelectAllVisible()
+	// Shown in reverse, and only some chosen: the grid's positions are not
+	// the library's.
+	a.sortDesc.Set(true)
+	v.Advance(50 * time.Millisecond)
+	a.SelectSingle(1)
+	a.SelectRange(3)
 	v.Advance(20 * time.Millisecond)
+	chosen := map[int]bool{}
+	for _, ci := range a.SelectedCatalogIndices() {
+		name := filepath.Base(a.catalog.Assets[ci].SourcePath)
+		chosen[int(name[0]-'a')] = true
+	}
+	if len(chosen) != 3 || chosen[3] {
+		t.Fatalf("chose %v, want b, c and d's neighbours without the first shown", chosen)
+	}
 
 	// Drag the chosen images: the picture is drawn as the drag starts, in
 	// the middle of the pointer's event.
 	g := a.gallery
 	g.dragPicture().img = nil
-	tile, ok := g.TileWindowRect(0)
+	tile, ok := g.TileWindowRect(1)
 	if !ok {
 		t.Fatal("no tile")
 	}
@@ -144,6 +157,11 @@ func TestDragShowsTheChosenImages(t *testing.T) {
 	}
 	if len(seen) != dragStack {
 		t.Fatalf("images in the stack: %v, want %d of them", seen, dragStack)
+	}
+	for i := range seen {
+		if !chosen[i] {
+			t.Fatalf("image %d is in the stack but was not chosen (chosen %v)", i, chosen)
+		}
 	}
 	for i, n := range seen {
 		if n < 60 {
