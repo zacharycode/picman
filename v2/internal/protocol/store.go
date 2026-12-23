@@ -54,7 +54,8 @@ func UseExternalMetaDir(root string) {
 	}
 	// Deleting moves files into the trash by rename: on another volume (an
 	// external disk) that cannot work, so such a folder keeps root/.picman.
-	if !sameVolume(root, filepath.Dir(filepath.Dir(base))) {
+	home, err := os.UserHomeDir()
+	if err != nil || !sameVolume(root, home) { // Application Support is in home
 		return
 	}
 	sum := sha1.Sum([]byte(root))

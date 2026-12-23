@@ -7,6 +7,8 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"picman/internal/darwin"
 )
 
 // renderSidebar renders a full-height macOS / Sooty-style sidebar spanning from Y=0 to window bottom:
@@ -40,10 +42,8 @@ func (a *AppState) renderSidebar() {
 
 		// ── 1. Library & Folder Pane ──
 		ui.Column().Style(s.Height(func() s.Length {
-			return s.Px(min(float32(a.folderHeight.Get())+a.externalSectionHeight(), a.ctx.Size().Get().Height-180))
+			return s.Px(min(float32(a.folderHeight.Get()), a.ctx.Size().Get().Height-180))
 		}), s.NoShrink(true), s.Width(s.Fill), s.Overflow(s.Clip)).Children(func() {
-			a.renderExternalFolders()
-
 			// Library Switcher header + Open Folder + Folder Search toggle (unified 8px outer rail & 24x24 icon buttons)
 			ui.Row().Style(
 				s.Width(s.Fill),
@@ -58,14 +58,10 @@ func (a *AppState) renderSidebar() {
 					Label("切换资源库").
 					Tooltip(func() string {
 						_ = a.libraryRev.Get()
-						_ = a.extNameRev.Get()
-						if a.isExternal() {
-							return "外部文件夹：" + a.externalOn + "（点击返回资源库「" + a.homeLibraryName() + "」）"
-						}
-						if a.catalog == nil {
+						if a.libCat() == nil {
 							return "切换资源库或查看最近打开"
 						}
-						return a.catalog.Name + "（点击切换资源库）"
+						return a.libCat().Name + "（点击切换资源库）"
 					}).
 					Style(
 						s.Width(0),
@@ -81,50 +77,24 @@ func (a *AppState) renderSidebar() {
 						hoverFade,
 					).
 					OnClick(func() {
-						if a.isExternal() {
-							a.ReturnToLibrary()
-							return
-						}
 						a.sortOpen.Set(false)
 						a.filterOpen.Set(false)
 						a.libraryMenuOpen.Update(func(v bool) bool { return !v })
 					}).
 					Children(func() {
-						ui.Show(func() bool {
-							_ = a.libraryRev.Get()
-							_ = a.extNameRev.Get()
-							return a.isExternal()
-						}, func() {
-							RenderSymbol("ArrowLeft", 12, a.tokens().Muted, "←")
-						})
 						ui.Text(func() string {
 							_ = a.libraryRev.Get()
-							_ = a.extNameRev.Get()
-							if a.isExternal() {
-								return a.externalName(a.externalOn)
+							if c := a.libCat(); c != nil {
+								return c.Name
 							}
-							if a.catalog == nil {
-								return "未打开资源库"
-							}
-							return a.catalog.Name
+							return "未打开资源库"
 						}).Style(
 							s.FontSize(13),
 							s.FontWeight(s.Weight(600)),
 							s.TextColor(a.tokens().TextStrong),
 							s.SingleLine(true),
 						)
-						ui.DynamicOn(func() bool {
-							_ = a.libraryRev.Get()
-							_ = a.extNameRev.Get()
-							return a.isExternal()
-						}, func(ext bool) {
-							if ext {
-								ui.Text("外部").Style(s.FontSize(10), s.FontWeight(s.Weight(500)), s.TextColor(extColor), s.Padding(1, 5), s.Radius(4),
-									s.BorderWidth(1), s.BorderColor(extColor), s.NoShrink(true))
-								return
-							}
-							RenderSymbol("ChevronDown", 12, a.tokens().Muted, "▾")
-						})
+						RenderSymbol("ChevronDown", 12, a.tokens().Muted, "▾")
 					})
 
 				// Open a new folder as library (⌘O)
@@ -156,9 +126,15 @@ func (a *AppState) renderSidebar() {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(1), s.Padding(2, 8, 8, 8)).Children(func() {
 					ui.Dynamic(func() {
 						_ = a.libraryRev.Get()
+						_ = a.extRev.Get()
 						q := strings.ToLower(strings.TrimSpace(a.folderSearch.Get()))
+						// While an external folder is open the list stays the
+						// library's, with the external folders among its folders.
+						cat := a.libCat()
+						ext := a.isExternal()
+						extGroups := a.externalGroups(cat, q)
 
-						if a.catalog == nil {
+						if cat == nil {
 							ui.Box().Style(s.Padding(8, 4)).Children(func() {
 								ui.Button("打开图片文件夹").Style(s.Width(s.Fill)).OnClick(a.PickAndOpenLibrary)
 							})
@@ -169,7 +145,7 @@ func (a *AppState) renderSidebar() {
 						if q == "" {
 							// 1) "全部素材" row (drop assets here to move to library root "/")
 							isAllSel := ui.NewMemo(func() bool {
-								return a.navSection.Get() == NavLibrary && a.activeFolder.Get() == "/"
+								return !ext && a.navSection.Get() == NavLibrary && a.activeFolder.Get() == "/"
 							})
 							allDropOver := ui.NewSignal(false)
 							ui.Row().
@@ -202,9 +178,10 @@ func (a *AppState) renderSidebar() {
 								OnDragOver(func(_ assetDragPayload, over bool) { allDropOver.Set(over) }).
 								OnDrop(func(p assetDragPayload, _ ui.Point) {
 									allDropOver.Set(false)
-									a.MoveAssetIDsToFolder(p.IDs, "/")
+									a.dropAssetsOnLibraryFolder(p.IDs, "/")
 								}).
 								OnClick(func() {
+									a.leaveExternal()
 									a.navSection.Set(NavLibrary)
 									a.activeFolder.Set("/")
 									a.ScheduleSavePrefs()
@@ -233,16 +210,16 @@ func (a *AppState) renderSidebar() {
 										}
 										return tok.Text2
 									}), s.Grow(1), s.NoWrap(true))
-									ui.Text(fmt.Sprintf("%d", len(a.catalog.Assets))).Style(s.FontSize(11), s.TextColor(tok.Muted))
+									ui.Text(fmt.Sprintf("%d", len(cat.Assets))).Style(s.FontSize(11), s.TextColor(tok.Muted))
 								})
 
 							// 2) "已收藏" quick smart filter row (drop assets here to mark Favorite!)
 							favCount, untaggedCount := 0, 0
-							for i := range a.catalog.Assets {
-								if a.catalog.Assets[i].Favorite {
+							for i := range cat.Assets {
+								if cat.Assets[i].Favorite {
 									favCount++
 								}
-								if len(a.catalog.Assets[i].Tags) == 0 {
+								if len(cat.Assets[i].Tags) == 0 {
 									untaggedCount++
 								}
 							}
@@ -283,6 +260,7 @@ func (a *AppState) renderSidebar() {
 									a.SetFavoriteByIDs(p.IDs, true)
 								}).
 								OnClick(func() {
+									a.leaveExternal()
 									if a.navSection.Peek() == NavFavorites {
 										a.navSection.Set(NavLibrary)
 									} else {
@@ -343,6 +321,7 @@ func (a *AppState) renderSidebar() {
 									return s.Color{}
 								})).
 								OnClick(func() {
+									a.leaveExternal()
 									if a.navSection.Peek() == NavUntagged {
 										a.navSection.Set(NavLibrary)
 									} else {
@@ -386,6 +365,7 @@ func (a *AppState) renderSidebar() {
 								}
 								return len(a.dupGroups)
 							}(), ui.NewMemo(func() bool { return a.navSection.Get() == NavDuplicates }), func() {
+								a.leaveExternal()
 								if a.navSection.Peek() == NavDuplicates {
 									a.navSection.Set(NavLibrary)
 								} else {
@@ -395,13 +375,16 @@ func (a *AppState) renderSidebar() {
 
 							a.renderSmartFolders(tok)
 
-							if len(a.catalog.Folders) > 1 {
+							if len(cat.Folders) > 1 || len(a.externals()) > 0 {
 								ui.Text("文件夹").Style(s.FontSize(11), s.FontWeight(s.Weight(600)), s.TextColor(tok.Muted), s.Padding(8, 8, 3, 8))
 							}
 						}
 
-						shown := 0
-						for target, folder := range a.catalog.Folders {
+						shown := len(extGroups[""])
+						for _, xp := range extGroups[""] {
+							a.externalRow(xp, cat)
+						}
+						for target, folder := range cat.Folders {
 							if folder.Path == "/" {
 								continue
 							}
@@ -411,10 +394,10 @@ func (a *AppState) renderSidebar() {
 							shown++
 							fp := folder.Path
 							tIdx := target
-							isPinned := a.catalog.IsPinnedFolder(fp)
+							isPinned := cat.IsPinnedFolder(fp)
 
 							isSelected := ui.NewMemo(func() bool {
-								return a.navSection.Get() == NavLibrary && a.activeFolder.Get() == fp
+								return !ext && a.navSection.Get() == NavLibrary && a.activeFolder.Get() == fp
 							})
 							dropOver := ui.NewSignal(false)
 
@@ -445,14 +428,20 @@ func (a *AppState) renderSidebar() {
 									return 0
 								}), s.BorderColor(tok.Accent)).
 								OnClick(func() {
+									a.leaveExternal()
 									a.navSection.Set(NavLibrary)
 									a.activeFolder.Set(fp)
 									a.ScheduleSavePrefs()
 								}).
 								OnHover(a.hoverPrefetch(func() (NavSection, string, string) { return NavLibrary, fp, a.activeTag.Peek() })).
 								Drag(fp).
+								OnDragOver(func(_ extDrag, over bool) { dropOver.Set(over) }).
+								OnDrop(func(d extDrag, _ ui.Point) {
+									dropOver.Set(false)
+									a.dropExternalOnFolder(d.Path, fp)
+								}).
 								OnDrop(func(src string, _ ui.Point) {
-									for i, f := range a.catalog.Folders {
+									for i, f := range cat.Folders {
 										if f.Path == src {
 											a.ReorderFolder(src, tIdx-i)
 											return
@@ -462,7 +451,7 @@ func (a *AppState) renderSidebar() {
 								OnDragOver(func(_ assetDragPayload, over bool) { dropOver.Set(over) }).
 								OnDrop(func(p assetDragPayload, _ ui.Point) {
 									dropOver.Set(false)
-									a.MoveAssetIDsToFolder(p.IDs, fp)
+									a.dropAssetsOnLibraryFolder(p.IDs, fp)
 								}).
 								OnFileDragOver(func(over bool) { dropOver.Set(over) }).
 								OnFileDrop(func(files []string) {
@@ -470,6 +459,16 @@ func (a *AppState) renderSidebar() {
 									a.CollectFilesDirectToFolder(files, fp)
 								}).
 								ContextMenu(func(m *ui.Menu) {
+									if ext { // the menu's actions work on the library open
+										m.Item("打开").OnClick(func() {
+											a.leaveExternal()
+											a.activeFolder.Set(fp)
+										})
+										m.Item("在 Finder 中显示").OnClick(func() {
+											_ = darwin.RevealInFinder(filepath.Join(cat.Root, filepath.FromSlash(strings.TrimPrefix(fp, "/"))))
+										})
+										return
+									}
 									if isPinned {
 										m.Item("取消置顶").OnClick(func() { a.TogglePinFolder(fp) })
 									} else {
@@ -528,6 +527,10 @@ func (a *AppState) renderSidebar() {
 									}
 									ui.Text(fmt.Sprintf("%d", folder.Count)).Style(s.FontSize(11), s.TextColor(tok.Muted))
 								})
+							for _, xp := range extGroups[fp] {
+								shown++
+								a.externalRow(xp, cat)
+							}
 						}
 
 						if shown == 0 {

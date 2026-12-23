@@ -46,10 +46,11 @@ type AppSettings struct {
 
 // ExternalFolder is a folder outside any library (Downloads and the like)
 // shown at the top of the sidebar to browse and tidy. Its order is the
-// sidebar order.
+// order among the library's folders: see After.
 type ExternalFolder struct {
-	Name string `json:"name"`
-	Path string `json:"path"`
+	Name  string `json:"name"`
+	Path  string `json:"path"`
+	After string `json:"after,omitempty"` // shown after this library folder; "" = above all
 }
 
 // ScreenRecordingPrefs are the screen recorder's settings. Zero values mean

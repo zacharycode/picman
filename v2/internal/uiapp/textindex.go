@@ -63,7 +63,7 @@ func (a *AppState) bindTextIndex() {
 	ui.Effect(func() {
 		a.thumbsBusy.Store(a.thumbRunning.Get())
 	})
-	ui.Watch(a.textIdxEnabled.Get, func(_, on bool) {
+	ui.Watch(a.textIdxEnabled.Get, func(on, _ bool) {
 		a.ScheduleSavePrefs()
 		if on {
 			a.scheduleTextIndex()

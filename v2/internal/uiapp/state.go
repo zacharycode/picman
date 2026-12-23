@@ -535,6 +535,7 @@ func (a *AppState) OpenLibrarySync(root string) {
 	}
 	if a.externalOn != "" && abs != a.externalOn {
 		a.externalOn = "" // another library replaces the external folder
+		a.homeCat = nil
 	}
 	// Fast path: restore JSONL snapshot first if present
 	cat, usedSnapshot := library.LoadFromSnapshot(abs)
@@ -588,7 +589,9 @@ func (a *AppState) OpenLibrarySync(root string) {
 	a.activeTag.Set(tag)
 	a.navSection.Set(NavLibrary)
 	a.minRating.Set(0)
-	a.loadSmartFolders()
+	if abs != a.externalOn {
+		a.loadSmartFolders()
+	}
 	a.refreshTrash()
 	a.RecomputeFilter()
 	if a.isSample() {
@@ -1359,11 +1362,12 @@ func (a *AppState) ConfirmCollect(destFolder string) {
 }
 
 func (a *AppState) ReorderFolder(folderPath string, delta int) {
-	if a.catalog == nil || folderPath == "/" {
+	cat := a.libCat()
+	if cat == nil || folderPath == "/" {
 		return
 	}
-	order := make([]string, 0, len(a.catalog.Folders))
-	for _, f := range a.catalog.Folders {
+	order := make([]string, 0, len(cat.Folders))
+	for _, f := range cat.Folders {
 		if f.Path != "/" {
 			order = append(order, f.Path)
 		}
@@ -1374,7 +1378,7 @@ func (a *AppState) ReorderFolder(folderPath string, delta int) {
 		return
 	}
 	order = slices.Insert(slices.Delete(order, pos, pos+1), next, folderPath)
-	if err := a.catalog.SaveFolderOrder(order); err != nil {
+	if err := cat.SaveFolderOrder(order); err != nil {
 		a.ToastError("保存文件夹顺序", err)
 		return
 	}
