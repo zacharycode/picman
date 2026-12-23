@@ -395,8 +395,11 @@ func (a *AppState) renderSingleSelectInspector(showPreview bool) {
 		})
 
 		add := func() { a.AddTagToSelected(a.tagDraft.Peek()); a.emojiOpen.Set(false) }
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Height(28), s.BorderWidth(1), s.BorderColor(tok.BorderHi), s.Radius(4)).Children(func() {
-			ui.TextInput(a.tagDraft).Placeholder("输入标签").OnSubmit(add).Label("输入标签").Style(s.Width(0), s.Grow(1), s.MinWidth(0), s.FontSize(12), s.BorderWidth(0), s.Background(s.Color{}), s.Height(26))
+		// The row is the box; the input inside draws nothing of its own (its
+		// default white fill and 28px minimum height would cover the border).
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Height(28), s.BorderWidth(1), s.BorderColor(tok.BorderHi), s.Radius(6),
+			s.Background(tok.Bg), s.Overflow(s.Clip), s.FocusWithin(s.BorderColor(tok.Accent))).Children(func() {
+			ui.TextInput(a.tagDraft).Placeholder("输入标签").OnSubmit(add).Label("输入标签").Style(s.Width(0), s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.FontSize(12), s.BorderWidth(0), s.Background(s.Transparent), s.Height(26), s.Radius(0))
 			a.IconBtn("Smile", "", "选择表情", func() bool { return a.emojiOpen.Get() }, func() { a.emojiOpen.Set(!a.emojiOpen.Peek()) })
 			a.IconBtn("Plus", "", "添加标签", nil, add)
 		})
