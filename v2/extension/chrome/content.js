@@ -34,6 +34,21 @@
     return null;
   }
 
+  // mediaAt is what the hover button saves: an image, or a video (its
+  // current frame). Video players stack controls and overlays above the
+  // video, so look deeper than for images.
+  function mediaAt(x, y) {
+    const els = document.elementsFromPoint(x, y);
+    for (let i = 0; i < Math.min(els.length, 24); i++) {
+      const el = els[i];
+      if (el === host) continue;
+      if (el instanceof HTMLImageElement && (el.currentSrc || el.src) && i < 8) return el;
+      if (el instanceof HTMLVideoElement && el.videoWidth) return el;
+      if (el instanceof HTMLCanvasElement && i < 8) return null;
+    }
+    return null;
+  }
+
   function bigEnough(img) {
     const r = img.getBoundingClientRect();
     return r.width >= MIN_SIDE && r.height >= MIN_SIDE;
@@ -212,7 +227,7 @@
   function placeButton() {
     frame = 0;
     if (!settings.hoverButton) return;
-    const img = imageAt(lastXY[0], lastXY[1]);
+    const img = mediaAt(lastXY[0], lastXY[1]);
     if (!img || !bigEnough(img)) {
       if (!btn.matches(":hover")) hideButton();
       return;
@@ -242,7 +257,8 @@
     e.stopPropagation();
     const img = hovered;
     hideButton();
-    if (img) saveImage(img);
+    if (img instanceof HTMLVideoElement) saveFrame(img);
+    else if (img) saveImage(img);
   });
 
   // Alt+click on an image saves it (and stops Chrome's Alt+click download).
@@ -261,9 +277,23 @@
 
   // Remember what was right-clicked so the menu can use the best URL.
   let ctxImg = null;
-  addEventListener("contextmenu", (e) => (ctxImg = imageAt(e.clientX, e.clientY)), true);
+  let ctxVideo = null;
+  addEventListener(
+    "contextmenu",
+    (e) => {
+      ctxImg = imageAt(e.clientX, e.clientY);
+      const m = mediaAt(e.clientX, e.clientY);
+      ctxVideo = m instanceof HTMLVideoElement ? m : null;
+    },
+    true,
+  );
 
   chrome.runtime.onMessage.addListener((msg) => {
+    if (msg.type === "frameSave") {
+      const v = ctxVideo || [...document.querySelectorAll("video")].find((x) => x.videoWidth && !x.paused) || document.querySelector("video");
+      if (v) saveFrame(v);
+      return;
+    }
     if (msg.type !== "contextSave") return;
     const img = ctxImg && [ctxImg.currentSrc, ctxImg.src].includes(msg.srcUrl) ? ctxImg : null;
     if (msg.mode === "pick") toast.pickFirst(img, msg.srcUrl);
@@ -572,6 +602,68 @@
     c.height = Math.round(rect.height * k);
     c.getContext("2d").drawImage(img, rect.left * k, rect.top * k, c.width, c.height, 0, 0, c.width, c.height);
     return c.toDataURL("image/png");
+  }
+
+  // ---------- video frames ----------
+
+  // frameRect is where the video's picture is drawn on screen: inside its
+  // box, letterboxed or cropped by object-fit.
+  function frameRect(v) {
+    const r = v.getBoundingClientRect();
+    const fit = getComputedStyle(v).objectFit;
+    const vw = v.videoWidth;
+    const vh = v.videoHeight;
+    if (fit === "fill" || !vw || !vh) return { left: r.left, top: r.top, width: r.width, height: r.height };
+    const k = fit === "cover" ? Math.max(r.width / vw, r.height / vh) : Math.min(r.width / vw, r.height / vh);
+    const w = vw * k;
+    const h = vh * k;
+    return { left: r.left + (r.width - w) / 2, top: r.top + (r.height - h) / 2, width: w, height: h };
+  }
+
+  function frameName(v) {
+    const t = (document.title || location.hostname).replace(/[\\/:*?"<>|\r\n]+/g, " ").trim().slice(0, 40);
+    const sec = Math.floor(v.currentTime || 0);
+    const p = (n) => String(n).padStart(2, "0");
+    return `视频帧 ${t} ${p(Math.floor(sec / 60))}m${p(sec % 60)}s.png`;
+  }
+
+  // saveFrame saves the frame the video shows now, at the video's own size.
+  // A video from another site can't be read pixel by pixel (X, most CDNs),
+  // so then the frame is taken from a screenshot of the tab.
+  async function saveFrame(v) {
+    const name = frameName(v);
+    let dataURL = "";
+    try {
+      const c = document.createElement("canvas");
+      c.width = v.videoWidth;
+      c.height = v.videoHeight;
+      c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+      dataURL = c.toDataURL("image/png"); // throws when the video is cross-origin
+    } catch {
+      dataURL = "";
+    }
+    if (!dataURL) {
+      try {
+        let fr = frameRect(v);
+        const fits = fr.width <= innerWidth && fr.height <= innerHeight;
+        const cut = fr.left < 0 || fr.top < 0 || fr.left + fr.width > innerWidth || fr.top + fr.height > innerHeight;
+        if (fits && cut) {
+          // Bring the whole picture on screen first, without moving the video.
+          v.scrollIntoView({ block: "center", inline: "center" });
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+          fr = frameRect(v);
+        }
+        const left = Math.max(fr.left, 0);
+        const top = Math.max(fr.top, 0);
+        const rect = { left, top, width: Math.min(fr.left + fr.width, innerWidth) - left, height: Math.min(fr.top + fr.height, innerHeight) - top };
+        if (rect.width < 8 || rect.height < 8) throw new Error("视频不在可见区域内");
+        dataURL = await crop(await capture(), rect);
+      } catch (e) {
+        toast.note("保存视频帧失败", String(e.message || e), "", { error: true });
+        return;
+      }
+    }
+    saveData(dataURL, name);
   }
 
   async function captureVisible() {

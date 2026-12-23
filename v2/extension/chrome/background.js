@@ -93,6 +93,7 @@ async function buildMenus() {
   chrome.contextMenus.create({ id: "area", title: "截取区域到 Picman", contexts: ["page", "selection", "link"] });
   chrome.contextMenus.create({ id: "visible", title: "截取可见页面到 Picman", contexts: ["page", "selection", "link"] });
   chrome.contextMenus.create({ id: "collect", title: "采集本页所有图片…", contexts: ["page", "selection", "link", "image"] });
+  chrome.contextMenus.create({ id: "frame", title: "保存当前视频帧到 Picman", contexts: ["video"] });
   chrome.contextMenus.create({ id: "sep0", type: "separator", contexts: ["image"] });
   chrome.contextMenus.create({ id: "save", title: "保存图片到 Picman", contexts: ["image"] });
   chrome.contextMenus.create({ id: "saveTo", title: "保存图片到…", contexts: ["image"] });
@@ -120,7 +121,7 @@ async function tell(tabId, msg) {
   }
 }
 
-const pageActions = { area: "captureArea", visible: "captureVisible", collect: "collectPage" };
+const pageActions = { area: "captureArea", visible: "captureVisible", collect: "collectPage", frame: "frameSave" };
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (tab?.id && pageActions[info.menuItemId]) {
