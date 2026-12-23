@@ -62,7 +62,7 @@ type sharedLine struct {
 
 // SharedIndexDir is the synced directory that holds every device's shared index.
 func SharedIndexDir(root string) string {
-	return filepath.Join(root, protocol.MetadataDirName, protocol.SyncDirName)
+	return filepath.Join(protocol.MetaDir(root), protocol.SyncDirName)
 }
 
 func sharedShard(rel string) int {

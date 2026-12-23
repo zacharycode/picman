@@ -84,6 +84,7 @@ type AppState struct {
 	sharedIndexState
 	bridgeState
 	recorderState
+	externalState
 	ctx    *ui.Context
 	window *mygo.Window
 
@@ -310,6 +311,7 @@ func NewAppState(initialLibrary string) *AppState {
 	a.initWorkspace(prefErr)
 	a.initTextIndex()
 	a.initRecorder()
+	a.initExternal()
 	a.thumbHashes = imaging.NewThumbHashCache()
 	a.texCache = imaging.NewTextureCache(0, func(metas []*imaging.DecodedMeta) {
 		if a.ctx == nil {
@@ -477,7 +479,7 @@ func (a *AppState) ScheduleSavePrefs() {
 	} else {
 		a.prefs.SortDir = "asc"
 	}
-	if a.catalog != nil && !a.isSample() {
+	if a.catalog != nil && !a.isSample() && !a.isExternal() {
 		a.prefs.LastLibraryRootPath = a.catalog.Root
 		a.addRecentLibraryLocked(a.catalog.Root)
 	}
@@ -530,6 +532,9 @@ func (a *AppState) OpenLibrarySync(root string) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
 		return
+	}
+	if a.externalOn != "" && abs != a.externalOn {
+		a.externalOn = "" // another library replaces the external folder
 	}
 	// Fast path: restore JSONL snapshot first if present
 	cat, usedSnapshot := library.LoadFromSnapshot(abs)

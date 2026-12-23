@@ -39,7 +39,11 @@ func (a *AppState) renderSidebar() {
 			})
 
 		// ── 1. Library & Folder Pane ──
-		ui.Column().Style(s.Height(func() s.Length { return s.Px(min(float32(a.folderHeight.Get()), a.ctx.Size().Get().Height-180)) }), s.NoShrink(true), s.Width(s.Fill), s.Overflow(s.Clip)).Children(func() {
+		ui.Column().Style(s.Height(func() s.Length {
+			return s.Px(min(float32(a.folderHeight.Get())+a.externalSectionHeight(), a.ctx.Size().Get().Height-180))
+		}), s.NoShrink(true), s.Width(s.Fill), s.Overflow(s.Clip)).Children(func() {
+			a.renderExternalFolders()
+
 			// Library Switcher header + Open Folder + Folder Search toggle (unified 8px outer rail & 24x24 icon buttons)
 			ui.Row().Style(
 				s.Width(s.Fill),
@@ -54,6 +58,10 @@ func (a *AppState) renderSidebar() {
 					Label("切换资源库").
 					Tooltip(func() string {
 						_ = a.libraryRev.Get()
+						_ = a.extNameRev.Get()
+						if a.isExternal() {
+							return "外部文件夹：" + a.externalOn + "（点击返回资源库「" + a.homeLibraryName() + "」）"
+						}
 						if a.catalog == nil {
 							return "切换资源库或查看最近打开"
 						}
@@ -73,13 +81,28 @@ func (a *AppState) renderSidebar() {
 						hoverFade,
 					).
 					OnClick(func() {
+						if a.isExternal() {
+							a.ReturnToLibrary()
+							return
+						}
 						a.sortOpen.Set(false)
 						a.filterOpen.Set(false)
 						a.libraryMenuOpen.Update(func(v bool) bool { return !v })
 					}).
 					Children(func() {
+						ui.Show(func() bool {
+							_ = a.libraryRev.Get()
+							_ = a.extNameRev.Get()
+							return a.isExternal()
+						}, func() {
+							RenderSymbol("ArrowLeft", 12, a.tokens().Muted, "←")
+						})
 						ui.Text(func() string {
 							_ = a.libraryRev.Get()
+							_ = a.extNameRev.Get()
+							if a.isExternal() {
+								return a.externalName(a.externalOn)
+							}
 							if a.catalog == nil {
 								return "未打开资源库"
 							}
@@ -90,7 +113,18 @@ func (a *AppState) renderSidebar() {
 							s.TextColor(a.tokens().TextStrong),
 							s.SingleLine(true),
 						)
-						RenderSymbol("ChevronDown", 12, a.tokens().Muted, "▾")
+						ui.DynamicOn(func() bool {
+							_ = a.libraryRev.Get()
+							_ = a.extNameRev.Get()
+							return a.isExternal()
+						}, func(ext bool) {
+							if ext {
+								ui.Text("外部").Style(s.FontSize(10), s.FontWeight(s.Weight(500)), s.TextColor(extColor), s.Padding(1, 5), s.Radius(4),
+									s.BorderWidth(1), s.BorderColor(extColor), s.NoShrink(true))
+								return
+							}
+							RenderSymbol("ChevronDown", 12, a.tokens().Muted, "▾")
+						})
 					})
 
 				// Open a new folder as library (⌘O)

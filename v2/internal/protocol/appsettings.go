@@ -40,7 +40,16 @@ type AppSettings struct {
 	ViewMode            string                     `json:"viewMode,omitempty"`
 	WebCollectFolder    string                     `json:"webCollectFolder,omitempty"`
 	ScreenRecording     *ScreenRecordingPrefs      `json:"screenRecording,omitempty"`
+	ExternalFolders     []ExternalFolder           `json:"externalFolders,omitempty"`
 	Extra               map[string]json.RawMessage `json:"-"`
+}
+
+// ExternalFolder is a folder outside any library (Downloads and the like)
+// shown at the top of the sidebar to browse and tidy. Its order is the
+// sidebar order.
+type ExternalFolder struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
 }
 
 // ScreenRecordingPrefs are the screen recorder's settings. Zero values mean
@@ -161,6 +170,8 @@ func (s *AppSettings) UnmarshalJSON(data []byte) error {
 			_ = json.Unmarshal(v, &s.ViewMode)
 		case "webCollectFolder":
 			_ = json.Unmarshal(v, &s.WebCollectFolder)
+		case "externalFolders":
+			_ = json.Unmarshal(v, &s.ExternalFolders)
 		case "screenRecording":
 			var r ScreenRecordingPrefs
 			if json.Unmarshal(v, &r) == nil {
@@ -247,6 +258,9 @@ func (s AppSettings) MarshalJSON() ([]byte, error) {
 	}
 	if s.ScreenRecording != nil {
 		out["screenRecording"] = s.ScreenRecording
+	}
+	if len(s.ExternalFolders) > 0 {
+		out["externalFolders"] = s.ExternalFolders
 	}
 	return json.MarshalIndent(out, "", "  ")
 }

@@ -3,6 +3,8 @@ package protocol
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha1"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 )
 
 // SanitizeRelativePath validates a library-relative path and prevents path traversal.
@@ -33,8 +36,53 @@ func SanitizeRelativePath(rel string) (string, bool) {
 	return clean, true
 }
 
+// externalMeta maps the root of an external folder to where its metadata
+// lives instead of root/.picman: a folder in Downloads stays as it was.
+var externalMeta sync.Map
+
+// UseExternalMetaDir keeps root's metadata (cache, thumbnails, trash, folder
+// order) under Application Support instead of inside the folder. A folder
+// that already has .picman (it is, or was, a library) keeps using it.
+func UseExternalMetaDir(root string) {
+	root = filepath.Clean(root)
+	if st, err := os.Stat(filepath.Join(root, MetadataDirName)); err == nil && st.IsDir() {
+		return
+	}
+	base, err := AppSettingsPath()
+	if err != nil {
+		return
+	}
+	// Deleting moves files into the trash by rename: on another volume (an
+	// external disk) that cannot work, so such a folder keeps root/.picman.
+	if !sameVolume(root, filepath.Dir(filepath.Dir(base))) {
+		return
+	}
+	sum := sha1.Sum([]byte(root))
+	externalMeta.Store(root, filepath.Join(filepath.Dir(base), "external", hex.EncodeToString(sum[:8])))
+}
+
+func sameVolume(a, b string) bool {
+	sa, ea := os.Stat(a)
+	sb, eb := os.Stat(b)
+	if ea != nil || eb != nil {
+		return false
+	}
+	da, oka := sa.Sys().(*syscall.Stat_t)
+	db, okb := sb.Sys().(*syscall.Stat_t)
+	return oka && okb && da.Dev == db.Dev
+}
+
+// MetaDir is root's metadata directory: root/.picman, or for an external
+// folder its directory under Application Support.
+func MetaDir(root string) string {
+	if d, ok := externalMeta.Load(filepath.Clean(root)); ok {
+		return d.(string)
+	}
+	return filepath.Join(root, MetadataDirName)
+}
+
 func LibrarySettingsPath(root string) string {
-	return filepath.Join(root, MetadataDirName, LibrarySettingsFile)
+	return filepath.Join(MetaDir(root), LibrarySettingsFile)
 }
 
 func FolderMetadataPath(folderAbs string) string {
@@ -42,7 +90,7 @@ func FolderMetadataPath(folderAbs string) string {
 }
 
 func CacheDir(root string) string {
-	return filepath.Join(root, MetadataDirName, CacheDirName)
+	return filepath.Join(MetaDir(root), CacheDirName)
 }
 
 func CatalogPath(root string) string {

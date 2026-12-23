@@ -154,6 +154,7 @@ func (a *AppState) renderSettingsDrawer() {
 
 						navItem("general", "slider.horizontal.3", "通用")
 						navItem("library", "FolderOpen", "资源库")
+						navItem("external", "FolderOpen", "外部文件夹")
 						navItem("record", "Video", "录屏")
 						navItem("about", "ScanText", "识别与关于")
 
@@ -181,6 +182,8 @@ func (a *AppState) renderSettingsDrawer() {
 									return "资源库与缓存"
 								case "record":
 									return "录屏"
+								case "external":
+									return "外部文件夹"
 								case "about":
 									return "文字识别与关于"
 								default:
@@ -201,6 +204,8 @@ func (a *AppState) renderSettingsDrawer() {
 									a.renderSettingsLibraryTab()
 								case "record":
 									a.renderSettingsRecordTab()
+								case "external":
+									a.renderSettingsExternalTab()
 								case "about":
 									a.renderSettingsAboutTab()
 								default:

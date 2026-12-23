@@ -31,7 +31,7 @@ type TrashItem struct {
 }
 
 func TrashDir(root string) string {
-	return filepath.Join(root, MetadataDirName, TrashDirName)
+	return filepath.Join(MetaDir(root), TrashDirName)
 }
 
 func TrashIndexPath(root string) string {
