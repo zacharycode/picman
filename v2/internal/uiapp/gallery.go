@@ -1063,6 +1063,9 @@ func (g *GalleryState) Draw(p *ui.Painter, r ui.Rect) {
 		if asset.Favorite {
 			p.Icon(icons["heart.fill"], ui.Rect{X: imgRect.X + imgRect.W - 18, Y: imgRect.Y + imgRect.H - 18, W: 12, H: 12}, s.Hex("#ff5c5c"))
 		}
+		if asset.Kind.IsVideo() && imgRect.W >= 40 && imgRect.H >= 28 {
+			g.drawVideoBadge(p, asset, imgRect, badgeStyle)
+		}
 
 		// Sooty-style crisp hover: zero dark color-muddying veil over the image!
 		// Instead: floating translucent corner quick-expand pill + floating filename chip in Pure mode.

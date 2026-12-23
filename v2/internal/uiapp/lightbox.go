@@ -316,7 +316,7 @@ func (l *LightboxState) stepTo(next int) {
 }
 
 func (l *LightboxState) ZoomBy(factor float32) {
-	if l.zoom == nil {
+	if l.zoom == nil || l.currentIsVideo() {
 		return
 	}
 	next := l.zoom.Target() * factor
@@ -337,7 +337,7 @@ func (l *LightboxState) ZoomBy(factor float32) {
 }
 
 func (l *LightboxState) ToggleActualSize() {
-	if l.zoom == nil {
+	if l.zoom == nil || l.currentIsVideo() {
 		return
 	}
 	if l.zoom.Target() > 1.05 {
@@ -719,6 +719,10 @@ func (l *LightboxState) Render() {
 
 								bmp := l.bmp.Get()
 								padX, padTop, padBot := float32(62), float32(22), float32(72)
+								isVideo := l.currentIsVideo()
+								if isVideo {
+									padBot += videoBarH // the player's control bar
+								}
 								availW := max(120, r.W-padX*2)
 								availH := max(120, r.H-padTop-padBot)
 								dstW, dstH := availW, availH
@@ -730,6 +734,10 @@ func (l *LightboxState) Render() {
 								fitScale := float32(1)
 								if refW > 0 && refH > 0 {
 									fitScale = min(float32(1), availW/float32(refW), availH/float32(refH))
+									if isVideo {
+										// The player fills its box, as the poster does.
+										fitScale = min(availW/float32(refW), availH/float32(refH))
+									}
 									dstW = float32(refW) * fitScale
 									dstH = float32(refH) * fitScale
 								}
@@ -913,6 +921,8 @@ func (l *LightboxState) Render() {
 							_ = l.inspectorOpen.Get()
 							stage.Repaint()
 						})
+
+						l.renderVideo()
 
 						// Floating glass Prev/Next chevrons + Sooty Bottom Floating Control Pill
 						ui.Show(l.open, func() {
@@ -1202,28 +1212,36 @@ func (l *LightboxState) renderFloatingStageControls() {
 						s.Shadow(pillShadow),
 					).
 					Children(func() {
-						// Zoom Group
-						pillBtn("缩小", "minus.magnifyingglass", func() { l.ZoomBy(0.8) })
-						ui.Box().
-							Label("重置缩放").
-							Tooltip("点击自适应窗口 (0)").
-							Style(s.Height(26), s.MinWidth(46), s.Padding(0, 6), s.Radius(13), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(hoverBg)), hoverFade).
-							OnClick(l.ResetZoom).
-							Children(func() {
-								ui.Text(func() string { return fmt.Sprintf("%.0f%%", l.zoom.Get()*100) }).
-									Style(s.FontSize(11.5), s.FontWeight(s.Weight(500)), s.TextColor(iconCol))
-							})
-						pillBtn("放大", "plus.magnifyingglass", func() { l.ZoomBy(1.25) })
-						ui.Box().
-							Label("实际像素").
-							Tooltip("切换 1:1 实际像素 (1)").
-							Style(s.Height(26), s.Padding(0, 7), s.Radius(13), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(hoverBg)), hoverFade).
-							OnClick(l.ToggleActualSize).
-							Children(func() {
-								ui.Text("1:1").Style(s.FontSize(11), s.FontWeight(s.Weight(600)), s.TextColor(iconCol))
-							})
+						// Zoom, rotation and text recognition are for images.
+						isImage := func() bool {
+							_ = l.visPos.Get()
+							_ = l.app.filterRev.Get()
+							return !l.currentIsVideo()
+						}
+						ui.Show(isImage, func() {
+							// Zoom Group
+							pillBtn("缩小", "minus.magnifyingglass", func() { l.ZoomBy(0.8) })
+							ui.Box().
+								Label("重置缩放").
+								Tooltip("点击自适应窗口 (0)").
+								Style(s.Height(26), s.MinWidth(46), s.Padding(0, 6), s.Radius(13), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(hoverBg)), hoverFade).
+								OnClick(l.ResetZoom).
+								Children(func() {
+									ui.Text(func() string { return fmt.Sprintf("%.0f%%", l.zoom.Get()*100) }).
+										Style(s.FontSize(11.5), s.FontWeight(s.Weight(500)), s.TextColor(iconCol))
+								})
+							pillBtn("放大", "plus.magnifyingglass", func() { l.ZoomBy(1.25) })
+							ui.Box().
+								Label("实际像素").
+								Tooltip("切换 1:1 实际像素 (1)").
+								Style(s.Height(26), s.Padding(0, 7), s.Radius(13), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(hoverBg)), hoverFade).
+								OnClick(l.ToggleActualSize).
+								Children(func() {
+									ui.Text("1:1").Style(s.FontSize(11), s.FontWeight(s.Weight(600)), s.TextColor(iconCol))
+								})
 
-						ui.Box().Style(s.Width(1), s.Height(15), s.Margin(0, 4), s.Background(sepCol))
+							ui.Box().Style(s.Width(1), s.Height(15), s.Margin(0, 4), s.Background(sepCol))
+						})
 
 						// Slideshow
 						ui.DynamicOn(func() bool { return l.slideshow.Get() && !l.slidePaused.Get() }, func(playing bool) {
@@ -1238,16 +1256,18 @@ func (l *LightboxState) renderFloatingStageControls() {
 
 						ui.Box().Style(s.Width(1), s.Height(15), s.Margin(0, 4), s.Background(sepCol))
 
-						// Quick Edit Group
-						pillBtn("向左旋转", "RotateCcw", func() { l.app.RotateSelected(3) })
-						pillBtn("向右旋转", "RotateCw", func() { l.app.RotateSelected(1) })
-						pillBtn("识别文字", "ScanText", func() {
-							if _, idx := l.app.PrimaryAsset(); idx >= 0 {
-								l.app.StartVisionOCRForIndex(idx)
-							}
-						})
+						ui.Show(isImage, func() {
+							// Quick Edit Group
+							pillBtn("向左旋转", "RotateCcw", func() { l.app.RotateSelected(3) })
+							pillBtn("向右旋转", "RotateCw", func() { l.app.RotateSelected(1) })
+							pillBtn("识别文字", "ScanText", func() {
+								if _, idx := l.app.PrimaryAsset(); idx >= 0 {
+									l.app.StartVisionOCRForIndex(idx)
+								}
+							})
 
-						ui.Box().Style(s.Width(1), s.Height(15), s.Margin(0, 4), s.Background(sepCol))
+							ui.Box().Style(s.Width(1), s.Height(15), s.Margin(0, 4), s.Background(sepCol))
+						})
 
 						// Studio Backdrop Switcher (Light / Dark / Transparent Checkerboard)
 						backdropDot("浅色背景 (B)", lbBackdropLight, func(p *ui.Painter, r ui.Rect) {

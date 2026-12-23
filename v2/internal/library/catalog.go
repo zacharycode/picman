@@ -743,7 +743,7 @@ func (m *matcher) match(a *AssetRecord) bool {
 	if q.MinRating > 0 && a.Rating < q.MinRating {
 		return false
 	}
-	if q.Kind != "" && a.Kind != q.Kind {
+	if q.Kind != "" && a.Kind != q.Kind && !(q.Kind == protocol.KindVideo && a.Kind.IsVideo()) {
 		return false
 	}
 	if m.filterFolder {

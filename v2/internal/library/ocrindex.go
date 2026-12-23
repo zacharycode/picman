@@ -155,7 +155,7 @@ func (x *TextIndex) Put(rel string, bytes, modifiedNS int64, text string, failed
 
 // Indexable reports whether batch OCR reads this kind of file (raster images only).
 func Indexable(k protocol.AssetKind) bool {
-	return k != protocol.KindSVG && k != protocol.KindPDF
+	return k != protocol.KindSVG && k != protocol.KindPDF && !k.IsVideo()
 }
 
 // TextTarget is an image the background indexer still has to read.

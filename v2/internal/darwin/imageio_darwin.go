@@ -281,6 +281,10 @@ func probeDimensionsFromSource(src uintptr) (int, int, bool) {
 // ProbeDimensions reads pixel width & height via ImageIO without decoding pixels.
 // Handles EXIF orientation swaps (5-8) and PDF page 1 bounds.
 func ProbeDimensions(path string) (int, int, error) {
+	if IsVideoPath(path) {
+		w, h, _, err := VideoInfo(path)
+		return w, h, err
+	}
 	if strings.EqualFold(filepath.Ext(path), ".jxl") {
 		return probeJXL(path)
 	}
@@ -341,6 +345,9 @@ func DecodeThumbnailWithMeta(path string, maxPixelSize int) (*image.RGBA, int, i
 }
 
 func decodeThumbnailInternal(path string, maxPixelSize int, wantMeta bool) (*image.RGBA, int, int, error) {
+	if IsVideoPath(path) {
+		return decodeVideoPoster(path, maxPixelSize)
+	}
 	if err := loadImageIO(); err != nil {
 		return nil, 0, 0, err
 	}

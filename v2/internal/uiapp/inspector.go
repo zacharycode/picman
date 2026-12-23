@@ -243,7 +243,11 @@ func (a *AppState) renderSingleSelectInspector(showPreview bool) {
 					if _, idx := a.PrimaryAsset(); idx >= 0 {
 						a.StartVisionOCRForIndex(idx)
 					}
-				}).Style(s.Width(0), s.Grow(1), s.Padding(0, 1))
+				}).Style(s.Width(0), s.Grow(1), s.Padding(0, 1)).Disabled(func() bool {
+					_ = a.selectionRev.Get()
+					r, _ := a.PrimaryAsset()
+					return r != nil && r.Kind.IsVideo()
+				})
 			}
 			turns := func() {
 				for _, b := range []struct {
@@ -309,6 +313,33 @@ func (a *AppState) renderSingleSelectInspector(showPreview bool) {
 				return fmt.Sprintf("%d x %d", r.Width, r.Height)
 			}
 			return "未知"
+		})
+		ui.Show(func() bool {
+			_ = a.selectionRev.Get()
+			_ = a.libraryRev.Get()
+			r, _ := a.PrimaryAsset()
+			return r != nil && r.Kind.IsVideo()
+		}, func() {
+			a.metaRowReactive("时长", func() string {
+				_ = a.selectionRev.Get()
+				_ = videoDurRev.Get()
+				r, _ := a.PrimaryAsset()
+				if r == nil {
+					return "—"
+				}
+				var post func(func())
+				if a.ctx != nil {
+					post = a.ctx.Post
+				}
+				d, ok := videoInfo.duration(r, post, func() { videoDurRev.Update(func(v uint64) uint64 { return v + 1 }) })
+				if !ok {
+					return "读取中…"
+				}
+				if d < 0 {
+					return "未知"
+				}
+				return formatDuration(d)
+			})
 		})
 		a.metaRowReactive("修改时间", func() string {
 			_ = a.selectionRev.Get()

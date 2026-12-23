@@ -501,6 +501,8 @@ func (a *AppState) renderSortAndFilterPopovers() {
 				label := strings.ToUpper(string(a.activeKind.Peek()))
 				if label == "" {
 					label = "全部类型"
+				} else if a.activeKind.Peek() == protocol.KindVideo {
+					label = "视频"
 				}
 				kind := ui.NewSignal(label)
 				states := map[ThumbFilterState]string{ThumbFilterAll: "全部", ThumbFilterGenerated: "已生成", ThumbFilterPending: "待生成"}
@@ -511,12 +513,14 @@ func (a *AppState) renderSortAndFilterPopovers() {
 						ui.Select(v, items).Label(name+"筛选").Style(s.Width(s.Fill), s.Height(27), s.FontSize(12))
 					})
 				}
-				choice("文件类型", kind, []string{"全部类型", "PNG", "JPG", "WEBP", "GIF", "AVIF", "SVG", "PDF", "HEIC", "JXL"})
+				choice("文件类型", kind, []string{"全部类型", "PNG", "JPG", "WEBP", "GIF", "AVIF", "SVG", "PDF", "HEIC", "JXL", "视频"})
 				choice("缩略图", status, []string{"全部", "已生成", "待生成"})
 				ui.Watch(func() [2]string { return [2]string{kind.Get(), status.Get()} }, func(now, _ [2]string) {
 					v := now[0]
 					if v == "全部类型" {
 						v = ""
+					} else if v == "视频" {
+						v = string(protocol.KindVideo)
 					}
 					a.activeKind.Set(protocol.AssetKind(strings.ToLower(v)))
 					for st, name := range states {

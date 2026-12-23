@@ -127,6 +127,9 @@ func (a *AppState) View() {
 			return
 		}
 		if a.lightbox.IsOpen() {
+			if a.lightbox.ToggleVideoPlay() {
+				return
+			}
 			if a.lightbox.slideshow.Peek() {
 				a.lightbox.ToggleSlidePause()
 				return

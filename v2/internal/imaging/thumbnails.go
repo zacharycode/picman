@@ -63,6 +63,9 @@ func heavyDecode(k protocol.AssetKind, w, h int) bool {
 	case protocol.KindJPG, protocol.KindHEIC, protocol.KindSVG:
 		return false // ImageIO scales these while decoding
 	}
+	if k.IsVideo() {
+		return false // the video decoder scales its pictures
+	}
 	return w <= 0 || h <= 0 || int64(w)*int64(h) > 8_000_000
 }
 

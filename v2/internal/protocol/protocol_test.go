@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestKindFromExtIncludesHEICExcludesVideo(t *testing.T) {
+func TestKindFromExtIncludesHEICAndVideo(t *testing.T) {
 	supported := map[string]AssetKind{
 		"a.png":  KindPNG,
 		"b.JPG":  KindJPG,
@@ -19,6 +19,9 @@ func TestKindFromExtIncludesHEICExcludesVideo(t *testing.T) {
 		"h.pdf":  KindPDF,
 		"i.heic": KindHEIC,
 		"j.HEIF": KindHEIC,
+		"k.mp4":  KindMP4,
+		"l.MOV":  KindMOV,
+		"m.m4v":  KindM4V,
 	}
 	for name, want := range supported {
 		got, ok := KindFromExt(name)
@@ -26,7 +29,7 @@ func TestKindFromExtIncludesHEICExcludesVideo(t *testing.T) {
 			t.Fatalf("KindFromExt(%q) = (%q, %v), want (%q, true)", name, got, ok, want)
 		}
 	}
-	for _, unsupported := range []string{"clip.mp4", "movie.mov", "readme.md", "archive.zip"} {
+	for _, unsupported := range []string{"clip.webm", "movie.mkv", "old.avi", "readme.md", "archive.zip"} {
 		if _, ok := KindFromExt(unsupported); ok {
 			t.Fatalf("KindFromExt(%q) should be unsupported", unsupported)
 		}

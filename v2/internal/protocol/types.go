@@ -22,7 +22,7 @@ const (
 )
 
 // AssetKind enumerates supported file formats in Picman v2.
-// Includes all v1 formats plus HEIC (no video per v2 scope).
+// Includes all v1 formats plus HEIC, and videos.
 type AssetKind string
 
 const (
@@ -35,7 +35,25 @@ const (
 	KindPDF  AssetKind = "pdf"
 	KindHEIC AssetKind = "heic"
 	KindJXL  AssetKind = "jxl"
+
+	// Videos.
+	KindMP4 AssetKind = "mp4"
+	KindMOV AssetKind = "mov"
+	KindM4V AssetKind = "m4v"
+	Kind3GP AssetKind = "3gp"
+
+	// KindVideo is not a file's kind: as a filter it matches every video.
+	KindVideo AssetKind = "video"
 )
+
+// IsVideo reports whether k is a video's kind.
+func (k AssetKind) IsVideo() bool {
+	switch k {
+	case KindMP4, KindMOV, KindM4V, Kind3GP:
+		return true
+	}
+	return false
+}
 
 // KindFromExt maps a filename or extension to its AssetKind.
 func KindFromExt(name string) (AssetKind, bool) {
@@ -58,6 +76,14 @@ func KindFromExt(name string) (AssetKind, bool) {
 		return KindHEIC, true
 	case ".jxl":
 		return KindJXL, true
+	case ".mp4":
+		return KindMP4, true
+	case ".mov":
+		return KindMOV, true
+	case ".m4v":
+		return KindM4V, true
+	case ".3gp", ".3g2":
+		return Kind3GP, true
 	default:
 		return "", false
 	}

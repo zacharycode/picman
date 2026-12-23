@@ -58,6 +58,10 @@ func exportFile(src, dir, format string, maxEdge, quality int) (string, error) {
 	srcExt := strings.ToLower(filepath.Ext(src))
 	base := strings.TrimSuffix(filepath.Base(src), filepath.Ext(src))
 	sameFormat := strings.EqualFold(ext, filepath.Ext(src)) || (format == "原格式")
+	if darwin.IsVideoPath(src) {
+		// A video is exported as it is: its format and size are not changed.
+		ext, sameFormat, maxEdge = filepath.Ext(src), true, 0
+	}
 	dst := freeExportPath(dir, base, ext)
 	tmp := filepath.Join(dir, ".picman-export-"+filepath.Base(dst))
 	defer os.Remove(tmp)
