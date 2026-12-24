@@ -137,6 +137,8 @@ type GalleryState struct {
 	marqueeCur       ui.Point
 	marqueeBase      map[int]bool
 	pendingSingleVis int
+	// pressedVis is the grid position of the tile pressed last, or -1.
+	pressedVis int
 }
 
 func NewGalleryState(app *AppState) *GalleryState {
@@ -145,6 +147,7 @@ func NewGalleryState(app *AppState) *GalleryState {
 		scroll:           ui.NewScrollState(),
 		hoveredVis:       -1,
 		pendingSingleVis: -1,
+		pressedVis:       -1,
 		cols:             4,
 		anchorKeep:       -1,
 		shapeCache:       make(map[textShapeKey]shapedText, 256),
@@ -1461,7 +1464,7 @@ func (g *GalleryState) Render() {
 						if err != nil {
 							return transfer.Data{}
 						}
-						g.drawDragPicture()
+						g.drawDragPicture(g.pressedVis)
 						return data
 					}, g.dragOptions()).
 					ContextMenu(func(m *ui.Menu) {
@@ -1573,6 +1576,10 @@ func (g *GalleryState) Render() {
 							g.app.sortOpen.Set(false)
 							g.app.filterOpen.Set(false)
 							idx, _, ok := g.hitTest(ev.X, ev.Y)
+							g.pressedVis = -1
+							if ok {
+								g.pressedVis = idx
+							}
 							if ev.Button == 1 {
 								if ok && !g.app.selectedSet[idx] {
 									g.app.SelectSingle(idx)

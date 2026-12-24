@@ -8,7 +8,6 @@ import (
 
 	"github.com/egoist/mygo/transfer"
 	xdraw "golang.org/x/image/draw"
-	"golang.org/x/image/math/f64"
 
 	"picman/internal/darwin"
 	"picman/internal/library"
@@ -16,23 +15,30 @@ import (
 )
 
 // The grid is one drag source, so the system would drag a picture of the
-// whole grid. Dragging images shows the images instead: the first ones
-// chosen, fanned in a stack, and the system piles the files under the
-// pointer with how many there are.
+// whole grid. Dragging images shows the images instead: each file its own
+// card, drawn at the screen's two pixels a point, and the system piles
+// them under the pointer with how many there are, as Finder does.
 
 const (
-	dragPicSize = 168 // the picture, square, in points
-	dragCardMax = 124 // the longest side of an image in it
-	dragStack   = 3   // images shown at most
+	dragScale   = 2   // pixels a point of a card
+	dragCardMax = 112 // the longest side of an image on its card, in points
+	dragBorder  = 3   // the card's white frame, in points
+	dragPad     = 6   // clear room round a card for its shadow, in points
+	dragDecoded = 5   // cards drawn from their own images at most
+	// dragPicSize is the side of MyGo's picture, square, in points: the
+	// first card, shown until the system takes the pile's.
+	dragPicSize = dragCardMax + 2*dragBorder + 2*dragPad
 )
 
 // dragHotspot is the point of the picture under the pointer.
-var dragHotspot = image.Pt(dragPicSize/2, dragPicSize/2+8)
+var dragHotspot = image.Pt(dragPicSize/2, dragPicSize/2)
 
 // lazyPicture is the drag picture, drawn as the drag starts: the options
 // of a drag are set before, but read once its data is.
 type lazyPicture struct {
 	img *image.RGBA
+	// cards are the files' cards, in the order they are dragged.
+	cards []*image.RGBA
 	// out says the grid's images are being dragged: dropped back on the
 	// window they are not files to collect.
 	out bool
@@ -66,38 +72,58 @@ func (g *GalleryState) dragOptions() transfer.DragOptions {
 	return transfer.DragOptions{Preview: pic, Hotspot: dragHotspot, Done: func(transfer.Result) { pic.out = false }}
 }
 
-// drawDragPicture draws the images at paths about to be dragged: called as
-// the drag starts, on the UI thread.
-func (g *GalleryState) drawDragPicture() {
+// drawDragPicture draws the cards of the images about to be dragged:
+// called as the drag starts, on the UI thread. pressed is the grid position
+// of the tile the pointer pressed, or -1.
+func (g *GalleryState) drawDragPicture(pressed int) {
 	pic := g.dragPicture()
-	pic.img = nil
+	pic.img, pic.cards = nil, nil
 	pic.out = true
 	a := g.app
 	if a.catalog == nil {
 		return
 	}
-	// selectedSet holds positions in the grid; the one pressed shows in front.
-	var idx []int
-	if p := a.primaryVis.Peek(); p >= 0 && p < len(a.visibleIdx) && a.selectedSet[p] {
-		idx = append(idx, a.visibleIdx[p])
-	}
-	for _, ci := range a.SelectedCatalogIndices() {
-		if len(idx) >= dragStack {
-			break
-		}
-		if len(idx) == 0 || idx[0] != ci {
-			idx = append(idx, ci)
-		}
-	}
+	// The files go in the grid's order; the one pressed shows on top.
+	idx := a.SelectedCatalogIndices()
 	if len(idx) == 0 {
 		return
 	}
-	var thumbs []*image.RGBA
-	for _, i := range idx {
-		thumbs = append(thumbs, dragThumb(a.catalog.Root, &a.catalog.Assets[i]))
+	leader := 0
+	p := pressed
+	if p < 0 || p >= len(a.visibleIdx) || !a.selectedSet[p] {
+		p = a.primaryVis.Peek()
 	}
-	pic.img = renderDragPicture(thumbs)
-	darwin.PileDraggedItems()
+	if p >= 0 && p < len(a.visibleIdx) && a.selectedSet[p] {
+		for i, ci := range idx {
+			if ci == a.visibleIdx[p] {
+				leader = i
+			}
+		}
+	}
+	// Only the top of the pile shows: the cards past the first few repeat
+	// the last drawn, but the leader's is its own.
+	cards := make([]*image.RGBA, len(idx))
+	var last *image.RGBA
+	for i, ci := range idx {
+		if i < dragDecoded || i == leader {
+			cards[i] = dragCard(dragThumb(a.catalog.Root, &a.catalog.Assets[ci]))
+			if i < dragDecoded {
+				last = cards[i]
+			}
+		}
+	}
+	for i := range cards {
+		if cards[i] == nil {
+			cards[i] = last
+		}
+	}
+	pic.cards = cards
+	pic.img = dragPreview(cards[leader])
+	pile := make([]darwin.DragCard, len(cards))
+	for i, c := range cards {
+		pile[i] = darwin.DragCard{Img: c, Scale: dragScale}
+	}
+	darwin.PileDraggedItems(pile, leader)
 }
 
 // dragThumb decodes the small picture of asset the grid shows; nil when it
@@ -106,65 +132,57 @@ func dragThumb(root string, asset *library.AssetRecord) *image.RGBA {
 	if tp := asset.ThumbnailPath; tp != "" {
 		if key, ok := protocol.ParsePackThumbURI(tp); ok {
 			if blob, _, ok := protocol.OpenThumbPack(root).Read(key); ok && !protocol.IsThumbOriginalMarker(blob) {
-				if img, err := darwin.DecodeImageData(blob, dragCardMax*2); err == nil && img != nil {
+				if img, err := darwin.DecodeImageData(blob, dragCardMax*dragScale); err == nil && img != nil {
 					return img
 				}
 			}
-		} else if img, err := darwin.DecodeThumbnail(tp, dragCardMax*2); err == nil && img != nil {
+		} else if img, err := darwin.DecodeThumbnail(tp, dragCardMax*dragScale); err == nil && img != nil {
 			return img
 		}
 	}
-	if img, err := darwin.DecodeThumbnail(asset.SourcePath, dragCardMax*2); err == nil && img != nil {
+	if img, err := darwin.DecodeThumbnail(asset.SourcePath, dragCardMax*dragScale); err == nil && img != nil {
 		return img
 	}
 	return nil
 }
 
-// renderDragPicture draws thumbs as a small fanned stack, the first in
-// front. The system adds the count of the files dragged. It is drawn in Go,
-// not by the UI, as the drag starts in the middle of the UI's event.
-func renderDragPicture(thumbs []*image.RGBA) *image.RGBA {
+// dragPreview is card at one pixel a point, in the middle of MyGo's
+// picture.
+func dragPreview(card *image.RGBA) *image.RGBA {
 	out := image.NewRGBA(image.Rect(0, 0, dragPicSize, dragPicSize))
-	type place struct{ dx, dy, deg float64 }
-	fan := []place{{0, 0, 0}, {-5, -3, -6}, {6, -4, 5}}
-	cx, cy := float64(dragPicSize)/2, float64(dragPicSize)/2+4
-	for i := len(thumbs) - 1; i >= 0; i-- {
-		card := dragCard(thumbs[i])
-		f := fan[i]
-		layer := image.NewRGBA(out.Rect)
-		rad := f.deg * math.Pi / 180
-		cos, sin := math.Cos(rad), math.Sin(rad)
-		hw, hh := float64(card.Rect.Dx())/2, float64(card.Rect.Dy())/2
-		tx, ty := cx+f.dx, cy+f.dy
-		// card point (x, y) goes to the layer at the turned offset from its middle.
-		m := f64.Aff3{cos, -sin, tx - cos*hw + sin*hh, sin, cos, ty - sin*hw - cos*hh}
-		xdraw.BiLinear.Transform(layer, m, card, card.Rect, xdraw.Over, nil)
-		dropShadow(out, layer, 4, 3, 0.32)
-		draw.Draw(out, out.Rect, layer, image.Point{}, draw.Over)
-	}
+	w, h := card.Rect.Dx()/dragScale, card.Rect.Dy()/dragScale
+	at := image.Rect((dragPicSize-w)/2, (dragPicSize-h)/2, (dragPicSize-w)/2+w, (dragPicSize-h)/2+h)
+	xdraw.CatmullRom.Scale(out, at, card, card.Rect, xdraw.Over, nil)
 	return out
 }
 
-// dragCard is thumb in a white rounded frame, the longest side dragCardMax.
+// dragCard is thumb in a white rounded frame, its longest side dragCardMax
+// points, with a soft shadow in the clear room round it: dragScale pixels
+// a point. The clear edge lets the system turn it in the pile smoothly.
 func dragCard(thumb *image.RGBA) *image.RGBA {
-	const border, radius = 3, 6.0
-	w, h := dragCardMax, dragCardMax*3/4
+	const k = dragScale
+	w, h := dragCardMax*k, dragCardMax*3/4*k
 	if thumb != nil {
 		tw, th := float64(thumb.Rect.Dx()), float64(thumb.Rect.Dy())
-		k := math.Min(dragCardMax/tw, dragCardMax/th)
-		w, h = max(int(tw*k+0.5), 36), max(int(th*k+0.5), 36)
+		f := math.Min(float64(dragCardMax*k)/tw, float64(dragCardMax*k)/th)
+		w, h = max(int(tw*f+0.5), 36*k), max(int(th*f+0.5), 36*k)
 	}
+	border, pad, radius := dragBorder*k, dragPad*k, 6.0*k
 	cw, ch := w+2*border, h+2*border
-	card := image.NewRGBA(image.Rect(0, 0, cw, ch))
-	draw.DrawMask(card, card.Rect, image.NewUniform(color.RGBA{255, 255, 255, 255}), image.Point{}, roundedMask(cw, ch, radius), image.Point{}, draw.Over)
+	out := image.NewRGBA(image.Rect(0, 0, cw+2*pad, ch+2*pad))
+	frame := image.Rect(pad, pad, pad+cw, pad+ch)
+	shape := image.NewRGBA(out.Rect)
+	draw.DrawMask(shape, frame, image.NewUniform(color.RGBA{255, 255, 255, 255}), image.Point{}, roundedMask(cw, ch, radius), image.Point{}, draw.Over)
+	dropShadow(out, shape, 3*k, 1*k, 0.28)
+	draw.Draw(out, out.Rect, shape, image.Point{}, draw.Over)
 	inner := image.NewRGBA(image.Rect(0, 0, w, h))
 	if thumb != nil {
 		xdraw.CatmullRom.Scale(inner, inner.Rect, thumb, thumb.Rect, xdraw.Src, nil)
 	} else {
 		draw.Draw(inner, inner.Rect, image.NewUniform(color.RGBA{220, 222, 226, 255}), image.Point{}, draw.Src)
 	}
-	draw.DrawMask(card, image.Rect(border, border, border+w, border+h), inner, image.Point{}, roundedMask(w, h, radius-border+1), image.Point{}, draw.Over)
-	return card
+	draw.DrawMask(out, image.Rect(pad+border, pad+border, pad+border+w, pad+border+h), inner, image.Point{}, roundedMask(w, h, radius-float64(border)+1), image.Point{}, draw.Over)
+	return out
 }
 
 // roundedMask covers a w×h rounded rectangle, its edges smoothed.

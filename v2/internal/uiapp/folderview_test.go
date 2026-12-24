@@ -1,6 +1,8 @@
 package uiapp
 
 import (
+	"fmt"
+	"image"
 	"image/color"
 	"image/png"
 	"os"
@@ -130,44 +132,69 @@ func TestDragShowsTheChosenImages(t *testing.T) {
 	}
 	from := ui.Point{X: tile.X + tile.W/2, Y: tile.Y + tile.H/2}
 	v.Drag(from, ui.Point{X: from.X + 60, Y: from.Y + 40})
-	img := g.dragPicture().img
-	if img == nil || img.Rect.Dx() != dragPicSize {
+	pic := g.dragPicture()
+	if pic.img == nil || pic.img.Rect.Dx() != dragPicSize {
 		t.Fatal("dragging drew no picture")
 	}
 	if dir := os.Getenv("PICMAN_UI_SHOTS"); dir != "" {
-		f, _ := os.Create(filepath.Join(dir, "drag-picture.png"))
-		png.Encode(f, img)
-		f.Close()
+		for i, c := range pic.cards {
+			f, _ := os.Create(filepath.Join(dir, fmt.Sprintf("drag-card-%d.png", i)))
+			png.Encode(f, c)
+			f.Close()
+		}
 	}
-	if c := img.RGBAAt(1, 1); c.A != 0 {
-		t.Fatalf("the corner is painted %v: the picture is not just the images", c)
+	// One card a file, no more: the system piles them and counts them.
+	if len(pic.cards) != len(chosen) {
+		t.Fatalf("%d cards for %d files", len(pic.cards), len(chosen))
 	}
-	seen := map[int]int{}
-	for y := 0; y < dragPicSize; y++ {
-		for x := 0; x < dragPicSize; x++ {
-			c := img.RGBAAt(x, y)
-			if c.A < 250 {
-				continue
-			}
-			for i, want := range cols {
-				if absDiff(c.R, want.R) < 30 && absDiff(c.G, want.G) < 30 && absDiff(c.B, want.B) < 30 {
-					seen[i]++
+	// colorsOf counts the chosen images' colors img shows.
+	colorsOf := func(img *image.RGBA) map[int]int {
+		seen := map[int]int{}
+		for y := img.Rect.Min.Y; y < img.Rect.Max.Y; y++ {
+			for x := img.Rect.Min.X; x < img.Rect.Max.X; x++ {
+				c := img.RGBAAt(x, y)
+				if c.A < 250 {
+					continue
+				}
+				for i, want := range cols {
+					if absDiff(c.R, want.R) < 30 && absDiff(c.G, want.G) < 30 && absDiff(c.B, want.B) < 30 {
+						seen[i]++
+					}
 				}
 			}
 		}
+		return seen
 	}
-	if len(seen) != dragStack {
-		t.Fatalf("images in the stack: %v, want %d of them", seen, dragStack)
-	}
-	for i := range seen {
-		if !chosen[i] {
-			t.Fatalf("image %d is in the stack but was not chosen (chosen %v)", i, chosen)
+	shown := map[int]bool{}
+	for n, card := range pic.cards {
+		// Sharp on Retina: two pixels a point, the image's own shape.
+		wantW := (dragCardMax + 2*dragBorder + 2*dragPad) * dragScale
+		if card.Rect.Dx() != wantW || card.Rect.Dy() >= card.Rect.Dx() {
+			t.Fatalf("card %d is %v, want %d wide and landscape", n, card.Rect, wantW)
+		}
+		// Clear round the edge, so it turns smoothly in the pile.
+		if c := card.RGBAAt(0, 0); c.A != 0 {
+			t.Fatalf("card %d's corner is painted %v", n, c)
+		}
+		seen := colorsOf(card)
+		if len(seen) != 1 {
+			t.Fatalf("card %d shows %v, want one image", n, seen)
+		}
+		for i, px := range seen {
+			if !chosen[i] || shown[i] || px < 4000 {
+				t.Fatalf("card %d shows image %d (%d pixels); chosen %v, shown %v", n, i, px, chosen, shown)
+			}
+			shown[i] = true
 		}
 	}
-	for i, n := range seen {
-		if n < 60 {
-			t.Fatalf("image %d barely shows (%d pixels)", i, n)
-		}
+	// Until the system takes the pile, MyGo shows the pressed image's card.
+	front := colorsOf(pic.img)
+	pressed := int(filepath.Base(a.catalog.Assets[a.visibleIdx[1]].SourcePath)[0] - 'a')
+	if len(front) != 1 || front[pressed] == 0 {
+		t.Fatalf("the picture shows %v, want the pressed image %d", front, pressed)
+	}
+	if c := pic.img.RGBAAt(1, 1); c.A != 0 {
+		t.Fatalf("the corner is painted %v: the picture is not just the card", c)
 	}
 
 	// Dropped back on the window while dragging, the grid's own images are
@@ -187,7 +214,7 @@ func TestDragShowsTheChosenImages(t *testing.T) {
 	// One image.
 	a.ClearSelection()
 	a.SelectSingle(0)
-	g.drawDragPicture()
+	g.drawDragPicture(-1)
 	if one := g.dragPicture().img; one == nil {
 		t.Fatal("no drag picture for one image")
 	}
