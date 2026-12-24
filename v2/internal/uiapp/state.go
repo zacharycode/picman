@@ -921,6 +921,7 @@ func (a *AppState) RecomputeFilter() {
 		}
 		filtered = kept
 	}
+	filtered = a.applyStorageView(filtered)
 
 	a.visibleIdx = filtered
 	a.remapSelection(selected, primary)

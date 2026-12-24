@@ -24,13 +24,15 @@ func hint(msg string) {
 
 func (a *AppState) settingsGroup(title string, body func()) {
 	tok := a.tokens()
-	ui.Column().Style(s.Width(s.Fill), s.Gap(7)).Children(func() {
-		ui.Text(title).Style(s.FontSize(11), s.FontWeight(s.Weight(600)), s.TextColor(tok.Muted), s.Padding(0, 2))
+	// As the info panel: a white card on the panel's grey, titled like
+	// its sections.
+	ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+		ui.Text(title).Style(s.FontSize(12), s.FontWeight(s.Weight(600)), s.TextColor(tok.TextStrong), s.Padding(0, 4))
 		ui.Column().
 			Style(
 				s.Width(s.Fill),
-				s.Radius(9),
-				s.Background(tok.Surface2),
+				s.Radius(10),
+				s.Background(tok.Bg),
 				s.BorderWidth(1),
 				s.BorderColor(tok.Border),
 				s.Overflow(s.Clip),
@@ -48,8 +50,8 @@ func (a *AppState) settingsRow(title, subtitle string, divider bool, control fun
 	ui.Row().
 		Style(
 			s.Width(s.Fill),
-			s.MinHeight(44),
-			s.Padding(10, 14),
+			s.MinHeight(46),
+			s.Padding(10, 16),
 			s.Align(s.Center),
 			s.Gap(12),
 			s.BorderWidth(0, 0, bw, 0),
@@ -57,9 +59,9 @@ func (a *AppState) settingsRow(title, subtitle string, divider bool, control fun
 		).
 		Children(func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-				ui.Text(title).Style(s.FontSize(12.5), s.FontWeight(s.Weight(500)), s.TextColor(tok.TextStrong), s.SingleLine(true))
+				ui.Text(title).Style(s.FontSize(13), s.TextColor(tok.TextStrong), s.SingleLine(true))
 				if subtitle != "" {
-					ui.Text(subtitle).Style(s.FontSize(11), s.TextColor(tok.Muted), s.Width(s.Fill))
+					ui.Text(subtitle).Style(s.FontSize(11.5), s.TextColor(tok.Muted), s.Width(s.Fill))
 				}
 			})
 			if control != nil {
@@ -85,7 +87,7 @@ func (a *AppState) renderSettingsDrawer() {
 				s.MaxWidth(func() s.Length { return s.Px(a.ctx.Size().Get().Width - 24) }),
 				s.MaxHeight(func() s.Length { return s.Px(a.ctx.Size().Get().Height - 24) }),
 				s.Radius(12),
-				s.Background(tok.Bg),
+				s.Background(tok.Sidebar),
 				s.BorderWidth(1),
 				s.BorderColor(tok.BorderHi),
 				s.Shadow(s.BoxShadow{Y: 16, Blur: 42, Color: s.RGBA(0, 0, 0, 0.24)}),
@@ -101,17 +103,16 @@ func (a *AppState) renderSettingsDrawer() {
 				// ── Left macOS Settings Navigation Sidebar ──
 				ui.Column().
 					Style(
-						s.Width(200),
+						s.Width(196),
 						s.Height(s.Fill),
 						s.NoShrink(true),
-						s.Background(tok.Sidebar),
 						s.BorderWidth(0, 1, 0, 0),
 						s.BorderColor(tok.Border),
-						s.Padding(18, 12, 14, 12),
-						s.Gap(3),
+						s.Padding(16, 8, 14, 8),
+						s.Gap(2),
 					).
 					Children(func() {
-						ui.Text("偏好设置").Style(s.FontSize(15), s.FontWeight(s.Weight(600)), s.TextColor(tok.TextStrong), s.Padding(2, 8, 14, 8))
+						ui.Text("偏好设置").Style(s.FontSize(15), s.FontWeight(s.Weight(600)), s.TextColor(tok.TextStrong), s.Padding(2, 8, 12, 8))
 
 						navItem := func(id, icon, label string) {
 							isActive := func() bool { return a.settingsTab.Get() == id }
@@ -119,10 +120,10 @@ func (a *AppState) renderSettingsDrawer() {
 								Label("设置-"+label).
 								Style(
 									s.Width(s.Fill),
-									s.Height(34),
-									s.Padding(0, 10),
-									s.Gap(9),
-									s.Radius(7),
+									s.Height(30),
+									s.Padding(0, 8),
+									s.Gap(8),
+									s.Radius(6),
 									s.Align(s.Center),
 									s.Cursor(s.CursorPointer),
 									s.Hover(s.Background(tok.Hover)),
@@ -159,7 +160,7 @@ func (a *AppState) renderSettingsDrawer() {
 						}
 
 						navItem("general", "slider.horizontal.3", "通用")
-						navItem("library", "FolderOpen", "资源库")
+						navItem("library", "Database", "资源库")
 						navItem("external", "FolderOpen", "外部文件夹")
 						navItem("record", "Video", "录屏")
 						navItem("extension", "Puzzle", "浏览器插件")
@@ -170,61 +171,48 @@ func (a *AppState) renderSettingsDrawer() {
 					})
 
 				// ── Right Settings Pane ──
-				ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0)).Children(func() {
-					// Clean top header with tab title + close button
-					ui.Row().
-						Style(
-							s.Width(s.Fill),
-							s.Height(54),
-							s.NoShrink(true),
-							s.Padding(0, 16, 0, 28),
-							s.Align(s.Center),
-							s.BorderWidth(0, 0, 1, 0),
-							s.BorderColor(tok.Border),
-						).
-						Children(func() {
-							ui.Text(func() string {
-								switch a.settingsTab.Get() {
-								case "library":
-									return "资源库与缓存"
-								case "record":
-									return "录屏"
-								case "external":
-									return "外部文件夹"
-								case "extension":
-									return "浏览器插件"
-								case "about":
-									return "文字识别与关于"
-								default:
-									return "通用"
-								}
-							}).Style(s.FontSize(16), s.FontWeight(s.Weight(600)), s.TextColor(tok.TextStrong))
-							ui.Spacer()
-							a.IconBtn("X", "", "关闭偏好设置", nil, a.closeDialog).Style(s.Width(24), s.Height(24), s.Radius(6))
-						})
-
-					// Scrollable tab content (fits cleanly without clutter)
-					ui.ScrollView().Style(s.Width(s.Fill), s.MinHeight(0), s.Grow(1)).Children(func() {
-						// A readable column: rows stay scannable on a wide panel.
-						ui.Column().Style(s.Width(s.Fill), s.MaxWidth(780), s.Padding(20, 28, 28, 28), s.Gap(20)).Children(func() {
-							ui.Dynamic(func() {
-								switch a.settingsTab.Get() {
-								case "library":
-									a.renderSettingsLibraryTab()
-								case "record":
-									a.renderSettingsRecordTab()
-								case "external":
-									a.renderSettingsExternalTab()
-								case "extension":
-									a.renderSettingsExtensionTab()
-								case "about":
-									a.renderSettingsAboutTab()
-								default:
-									a.renderSettingsGeneralTab()
-								}
+				ui.ZStack().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0)).Children(func() {
+					ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+						// A readable column in the middle of the pane.
+						ui.Column().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+							ui.Column().Style(s.Width(s.Fill), s.MaxWidth(680), s.Padding(22, 32, 32, 32), s.Gap(22)).Children(func() {
+								ui.Text(func() string {
+									switch a.settingsTab.Get() {
+									case "library":
+										return "资源库与存储空间"
+									case "record":
+										return "录屏"
+									case "external":
+										return "外部文件夹"
+									case "extension":
+										return "浏览器插件"
+									case "about":
+										return "文字识别与关于"
+									default:
+										return "通用"
+									}
+								}).Style(s.FontSize(20), s.FontWeight(s.Weight(600)), s.TextColor(tok.TextStrong), s.Padding(0, 4))
+								ui.Dynamic(func() {
+									switch a.settingsTab.Get() {
+									case "library":
+										a.renderSettingsLibraryTab()
+									case "record":
+										a.renderSettingsRecordTab()
+									case "external":
+										a.renderSettingsExternalTab()
+									case "extension":
+										a.renderSettingsExtensionTab()
+									case "about":
+										a.renderSettingsAboutTab()
+									default:
+										a.renderSettingsGeneralTab()
+									}
+								})
 							})
 						})
 					})
+					a.IconBtn("X", "", "关闭偏好设置", nil, a.closeDialog).
+						Style(s.Position(s.Absolute), s.Top(14), s.Right(14), s.Width(26), s.Height(26), s.Radius(13))
 				})
 			})
 	})
@@ -387,31 +375,23 @@ func (a *AppState) renderSettingsLibraryTab() {
 			})
 	})
 
+	a.renderStorageSettings()
+
 	a.settingsGroup("缩略图与本地索引", func() {
-		// Compact 3-column summary row (no 7 giant debug tiles!)
 		ui.Row().
-			Style(
-				s.Width(s.Fill),
-				s.Padding(12, 14),
-				s.Gap(12),
-				s.BorderWidth(0, 0, 1, 0),
-				s.BorderColor(tok.Border),
-			).
+			Style(s.Width(s.Fill), s.MinHeight(46), s.Padding(10, 16), s.Align(s.Center), s.Gap(12), s.BorderWidth(0, 0, 1, 0), s.BorderColor(tok.Border)).
 			Children(func() {
-				statCell := func(label string, val func(cacheMetrics) string) {
-					ui.Column().Style(s.Width(0), s.Grow(1), s.Gap(2)).Children(func() {
-						ui.Text(label).Style(s.FontSize(11), s.TextColor(tok.Muted))
-						ui.Text(func() string { return val(a.metrics.Get()) }).Style(s.FontSize(15), s.FontWeight(s.Weight(600)), s.TextColor(tok.TextStrong))
-					})
-				}
-				statCell("缩略图已就绪", func(m cacheMetrics) string {
-					if m.missing > 0 {
-						return fmt.Sprintf("%d / %d", m.ready, m.ready+m.missing)
-					}
-					return fmt.Sprint(m.ready)
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+					ui.Text("缩略图").Style(s.FontSize(13), s.TextColor(tok.TextStrong))
+					ui.Text(func() string {
+						m := a.metrics.Get()
+						ready := fmt.Sprint(m.ready)
+						if m.missing > 0 {
+							ready = fmt.Sprintf("%d / %d", m.ready, m.ready+m.missing)
+						}
+						return "已就绪 " + ready + " · 缓存占用 " + FormatKB(m.disk)
+					}).Style(s.FontSize(11.5), s.TextColor(tok.Muted), s.Width(s.Fill))
 				})
-				statCell("缩略图缓存占用", func(m cacheMetrics) string { return FormatKB(m.disk) })
-				statCell("原图总大小", func(m cacheMetrics) string { return FormatKB(m.source) })
 			})
 
 		// Progress bar appears ONLY when actively generating thumbnails
@@ -451,7 +431,7 @@ func (a *AppState) renderSettingsLibraryTab() {
 		})
 
 		// Concise maintenance actions
-		ui.Column().Style(s.Width(s.Fill), s.Padding(10, 14), s.Gap(8)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(12, 16), s.Gap(10)).Children(func() {
 			ui.Text("缩略图为 JPEG（短边 720px，解码快），存放在资源库的 .picman 文件夹中，不设上限，每 1 万张约 1–1.5 GB，打开资源库时后台自动维护。").Style(s.FontSize(11), s.TextColor(tok.Muted), s.Width(s.Fill))
 			ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 				ui.Show(a.thumbRunning, func() {

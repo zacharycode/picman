@@ -395,6 +395,7 @@ func (a *AppState) View() {
 								ui.Column().Style(fill).Children(func() {
 									a.renderActiveFilterBar()
 									a.renderDuplicatesBar()
+									a.renderStorageViewBar()
 									a.gallery.Render()
 									a.renderStatusBar()
 								})
