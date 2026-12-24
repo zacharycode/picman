@@ -154,6 +154,9 @@ func verifyImage(data []byte, title string) (*ui.Bitmap, string, error) {
 	return ui.NewBitmap(img), title + kind, nil
 }
 func (a *AppState) acceptData(d transfer.Data) bool {
+	if a.draggingOwn() {
+		return false
+	}
 	if a.catalog == nil || a.activeModal.Peek() != ModalNone || !a.collector.Peek() {
 		return false
 	}

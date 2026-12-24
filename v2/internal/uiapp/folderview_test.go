@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -167,6 +168,20 @@ func TestDragShowsTheChosenImages(t *testing.T) {
 		if n < 60 {
 			t.Fatalf("image %d barely shows (%d pixels)", i, n)
 		}
+	}
+
+	// Dropped back on the window while dragging, the grid's own images are
+	// not offered for collecting; once the drag ends, dropped files are.
+	if !a.draggingOwn() {
+		t.Fatal("the drag is not known as the grid's own")
+	}
+	a.OpenCollectForFiles([]string{a.catalog.Assets[0].SourcePath})
+	if a.activeModal.Peek() != ModalNone {
+		t.Fatalf("dropping the grid's own images opened %q", a.activeModal.Peek())
+	}
+	g.dragOptions().Done(transfer.Result{Canceled: true})
+	if a.draggingOwn() {
+		t.Fatal("still dragging after the drag ended")
 	}
 
 	// One image.

@@ -31,7 +31,12 @@ var dragHotspot = image.Pt(dragPicSize/2, dragPicSize/2+8)
 
 // lazyPicture is the drag picture, drawn as the drag starts: the options
 // of a drag are set before, but read once its data is.
-type lazyPicture struct{ img *image.RGBA }
+type lazyPicture struct {
+	img *image.RGBA
+	// out says the grid's images are being dragged: dropped back on the
+	// window they are not files to collect.
+	out bool
+}
 
 func (l *lazyPicture) ColorModel() color.Model { return color.RGBAModel }
 
@@ -57,7 +62,8 @@ func (g *GalleryState) dragPicture() *lazyPicture {
 
 // dragOptions shows the images being dragged under the pointer.
 func (g *GalleryState) dragOptions() transfer.DragOptions {
-	return transfer.DragOptions{Preview: g.dragPicture(), Hotspot: dragHotspot}
+	pic := g.dragPicture()
+	return transfer.DragOptions{Preview: pic, Hotspot: dragHotspot, Done: func(transfer.Result) { pic.out = false }}
 }
 
 // drawDragPicture draws the images at paths about to be dragged: called as
@@ -65,6 +71,7 @@ func (g *GalleryState) dragOptions() transfer.DragOptions {
 func (g *GalleryState) drawDragPicture() {
 	pic := g.dragPicture()
 	pic.img = nil
+	pic.out = true
 	a := g.app
 	if a.catalog == nil {
 		return
@@ -232,4 +239,9 @@ func boxBlur(src, dst []float64, W, H, r int, rows bool) {
 			}
 		}
 	}
+}
+
+// draggingOwn says the grid's own images are being dragged.
+func (a *AppState) draggingOwn() bool {
+	return a.gallery != nil && a.gallery.dragPicture().out
 }

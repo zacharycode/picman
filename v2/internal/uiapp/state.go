@@ -1264,7 +1264,7 @@ func (a *AppState) EmptyTrash() {
 }
 
 func (a *AppState) OpenCollectForFiles(paths []string) {
-	if !a.collector.Peek() || a.activeModal.Peek() != ModalNone || a.catalog == nil {
+	if !a.collector.Peek() || a.activeModal.Peek() != ModalNone || a.catalog == nil || a.draggingOwn() {
 		return
 	}
 	valid := make([]string, 0, len(paths))
