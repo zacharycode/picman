@@ -995,7 +995,7 @@ func (g *GalleryState) Draw(p *ui.Painter, r ui.Rect) {
 			}
 
 			if asset.Favorite {
-				p.Icon(icons["heart.fill"], ui.Rect{X: thumbRect.X + 31, Y: thumbRect.Y + 31, W: 12, H: 12}, s.Hex("#ff6969"))
+				p.Icon(icons["heart.fill"], ui.Rect{X: thumbRect.X + 31, Y: thumbRect.Y + 31, W: 12, H: 12}, g.app.tokens().Text2)
 			}
 			textX := thumbRect.X + 68
 			w := max(64, rowRect.W-285)
@@ -1060,8 +1060,8 @@ func (g *GalleryState) Draw(p *ui.Painter, r ui.Rect) {
 			p.Fill(pill, pillBg, 4)
 			bl.draw(p, pill.X+5, pill.Y+2, pillFg)
 		}
-		if asset.Favorite {
-			p.Icon(icons["heart.fill"], ui.Rect{X: imgRect.X + imgRect.W - 18, Y: imgRect.Y + imgRect.H - 18, W: 12, H: 12}, s.Hex("#ff5c5c"))
+		if asset.Favorite && imgRect.W >= 40 && imgRect.H >= 28 {
+			drawFavoriteBadge(p, imgRect, dark)
 		}
 		if asset.Kind.IsVideo() && imgRect.W >= 40 && imgRect.H >= 28 {
 			g.drawVideoBadge(p, asset, imgRect, badgeStyle)
@@ -1661,4 +1661,16 @@ func abs32(v float32) float32 {
 		return -v
 	}
 	return v
+}
+
+// drawFavoriteBadge marks a favorite in the tile's corner, quietly: a small
+// heart on the same frosted chip as the file type, not a red one.
+func drawFavoriteBadge(p *ui.Painter, img ui.Rect, dark bool) {
+	bg, fg := s.RGBA(255, 255, 255, .86), s.Hex("#3A3A40")
+	if dark {
+		bg, fg = s.RGBA(24, 24, 28, .78), s.Hex("#D8D8DE")
+	}
+	chip := ui.Rect{X: img.X + img.W - 24, Y: img.Y + img.H - 22, W: 18, H: 16}
+	p.Fill(chip, bg, 4)
+	p.Icon(icons["heart.fill"], ui.Rect{X: chip.X + 4, Y: chip.Y + 3, W: 10, H: 10}, fg)
 }

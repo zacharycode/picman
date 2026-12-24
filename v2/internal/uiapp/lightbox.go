@@ -1069,7 +1069,7 @@ func (l *LightboxState) renderDetailTopBar() {
 							}
 							ir := ui.Rect{X: r.X + (r.W-15)/2, Y: r.Y + (r.H-15)/2, W: 15, H: 15}
 							if fav {
-								p.Icon(icons["heart.fill"], ir, s.Hex("#EF5B5B"))
+								p.Icon(icons["heart.fill"], ir, textStrong)
 							} else {
 								p.Icon(icons["heart"], ir, textMuted)
 							}

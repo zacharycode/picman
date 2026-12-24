@@ -198,7 +198,7 @@ func (a *AppState) renderSingleSelectInspector(showPreview bool) {
 					_ = a.libraryRev.Get()
 					icon, c := icons["heart"], tok.Text2
 					if r, _ := a.PrimaryAsset(); r != nil && r.Favorite {
-						icon, c = icons["heart.fill"], s.Hex("#ff6969")
+						icon, c = icons["heart.fill"], tok.Text
 					}
 					p.Icon(icon, ui.Rect{X: box.X + (box.W-13)/2, Y: box.Y + (box.H-13)/2, W: 13, H: 13}, c)
 				})
