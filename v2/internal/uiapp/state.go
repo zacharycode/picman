@@ -3,6 +3,7 @@ package uiapp
 import (
 	"context"
 	"fmt"
+	"log"
 	"maps"
 	"os"
 	"path/filepath"
@@ -1268,21 +1269,55 @@ func (a *AppState) OpenCollectForFiles(paths []string) {
 	if !a.collector.Peek() || a.activeModal.Peek() != ModalNone || a.catalog == nil || a.draggingOwn() {
 		return
 	}
+	valid := supportedImages(paths)
+	if len(valid) == 0 {
+		a.Toast("拖入的文件中没有支持的图片格式")
+		return
+	}
+	a.collectDraft = filesDraft(valid)
+	a.beginCollect()
+}
+
+// The clipboard readers, swapped in tests so the user's clipboard is left alone.
+var (
+	clipboardFiles = darwin.ReadClipboardFiles
+	clipboardImage = darwin.ReadClipboardImage
+)
+
+func supportedImages(paths []string) []string {
 	valid := make([]string, 0, len(paths))
 	for _, p := range paths {
 		if _, ok := protocol.KindFromExt(p); ok {
 			valid = append(valid, p)
 		}
 	}
-	if len(valid) == 0 {
-		a.Toast("拖入的文件中没有支持的图片格式")
-		return
+	return valid
+}
+
+func filesDraft(paths []string) CollectDraft {
+	return CollectDraft{FilePaths: paths, Title: fmt.Sprintf("%d 个外部图片文件", len(paths))}
+}
+
+// pasteFolder is the folder the grid shows, where a paste lands as it does
+// in Finder; "" when the grid shows no single folder (all images, favorites,
+// tags…), where a paste asks for the folder.
+func (a *AppState) pasteFolder() string {
+	if a.catalog == nil || a.navSection.Peek() != NavLibrary {
+		return ""
 	}
-	a.collectDraft = CollectDraft{
-		FilePaths: valid,
-		Title:     fmt.Sprintf("%d 个外部图片文件", len(valid)),
+	f := a.activeFolder.Peek()
+	if f == "/" {
+		if a.isExternal() {
+			return "/"
+		}
+		return ""
 	}
-	a.beginCollect()
+	for _, n := range a.catalog.Folders {
+		if n.Path == f {
+			return f
+		}
+	}
+	return ""
 }
 
 func (a *AppState) PasteFromClipboard() {
@@ -1292,17 +1327,30 @@ func (a *AppState) PasteFromClipboard() {
 	if a.catalog == nil {
 		return
 	}
-	if payload, err := mygo.Clipboard.Read(collectFormats...); err == nil && a.acceptData(payload) {
-		return
-	}
-	data, name, ok := darwin.ReadClipboardImage()
-	if !ok || len(data) == 0 {
+	// Files copied in Finder (or in Picman) come first: they are what
+	// Finder's own Paste would copy.
+	var draft CollectDraft
+	if files := clipboardFiles(); len(files) > 0 {
+		valid := supportedImages(files)
+		if len(valid) == 0 {
+			a.Toast("剪贴板中的文件没有支持的图片格式")
+			return
+		}
+		draft = filesDraft(valid)
+	} else if data, name, ok := clipboardImage(); ok && len(data) > 0 {
+		draft = CollectDraft{ImageBytes: data, Title: name}
+	} else {
+		if payload, err := mygo.Clipboard.Read(collectFormats...); err == nil && a.acceptData(payload) {
+			return // a link or page image: the dialog fetches it
+		}
+		log.Printf("paste: nothing usable on the clipboard, types %q", darwin.ClipboardTypes())
 		a.Toast("剪贴板中没有图片")
 		return
 	}
-	a.collectDraft = CollectDraft{
-		ImageBytes: data,
-		Title:      name,
+	a.collectDraft = draft
+	if folder := a.pasteFolder(); folder != "" {
+		a.storeDraft(folder, "粘贴")
+		return
 	}
 	a.beginCollect()
 }
@@ -1317,37 +1365,46 @@ func (a *AppState) ConfirmCollect(destFolder string) {
 	if a.collectBusy.Peek() {
 		return
 	}
+	if !a.storeDraft(destFolder, "收藏") {
+		return
+	}
+	a.activeModal.Set(ModalNone)
+	a.prefs.LastCollectFolder = destFolder
+	a.ScheduleSavePrefs()
+}
+
+// storeDraft copies the collect draft into destFolder; verb ("收藏",
+// "粘贴") words the toast. It reports whether the draft was stored.
+func (a *AppState) storeDraft(destFolder, verb string) bool {
 	prevCount := len(a.catalog.Assets)
 	if len(a.collectDraft.FilePaths) > 0 {
 		added, err := a.catalog.CollectFiles(a.collectDraft.FilePaths, destFolder)
 		if err != nil {
-			a.ToastError("收藏", err)
-			return
+			a.ToastError(verb, err)
+			return false
 		}
 		if added == 0 {
 			a.Toast("目标目录已存在相同图片")
 		} else {
-			a.Toast(fmt.Sprintf("已收藏 %d 张图片到 %s", added, destFolder))
+			a.Toast(fmt.Sprintf("已%s %d 张图片到 %s", verb, added, destFolder))
 		}
 	} else if len(a.collectDraft.ImageBytes) > 0 {
 		if _, err := a.catalog.CollectImageBytes(a.collectDraft.ImageBytes, a.collectDraft.Title, a.collectDraft.SourceURL, destFolder); err != nil {
-			a.ToastError("收藏剪贴板图片", err)
-			return
+			a.ToastError(verb+"剪贴板图片", err)
+			return false
 		}
 		if len(a.catalog.Assets) == prevCount {
 			a.Toast("目标目录已存在相同图片")
 		} else {
-			a.Toast("已收藏剪贴板图片到 " + destFolder)
+			a.Toast("已" + verb + "剪贴板图片到 " + destFolder)
 		}
 	}
-	a.activeModal.Set(ModalNone)
-	a.prefs.LastCollectFolder = destFolder
 	a.collectDraft = CollectDraft{}
 	a.saveCatalog(a.catalog)
 	a.autoThumbnails()
 	a.RecomputeFilter()
 	a.libraryRev.Update(func(v uint64) uint64 { return v + 1 })
-	a.ScheduleSavePrefs()
+	return true
 }
 
 func (a *AppState) ReorderFolder(folderPath string, delta int) {

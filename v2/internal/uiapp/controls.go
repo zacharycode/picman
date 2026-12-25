@@ -79,14 +79,21 @@ func (a *AppState) destinations() []string {
 			out = append(out, f)
 		}
 	}
-	if a.activeModal.Peek() == ModalCollect {
-		add("/Inbox")
+	// Inbox leads the collect list, spelled as the library spells it on
+	// disk ("/inbox"), so the folder is listed once.
+	collect := a.activeModal.Peek() == ModalCollect
+	inbox := "/Inbox"
+	if a.catalog != nil {
+		inbox = a.catalog.CanonicalFolder(inbox)
+	}
+	if collect {
+		add(inbox)
 	} else {
 		add("/")
 	}
 	if a.catalog != nil {
 		for _, f := range a.catalog.Folders {
-			if f.Path != "/" && (f.Path != "/Inbox" || a.activeModal.Peek() != ModalCollect) {
+			if f.Path != "/" && !(collect && strings.EqualFold(f.Path, inbox)) {
 				add(f.Path)
 			}
 		}

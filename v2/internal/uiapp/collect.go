@@ -175,9 +175,15 @@ func (a *AppState) acceptData(d transfer.Data) bool {
 func (a *AppState) beginCollect() {
 	a.folderQuery.Set("")
 	a.newFolder.Set("")
-	dest := a.prefs.LastCollectFolder
+	dest := a.pasteFolder() // the folder on screen, else the last one used
+	if dest == "" {
+		dest = a.prefs.LastCollectFolder
+	}
 	if dest == "" {
 		dest = "/Inbox"
+	}
+	if a.catalog != nil {
+		dest = a.catalog.CanonicalFolder(dest)
 	}
 	a.modalFolder.Set(dest)
 	a.collectBusy.Set(true)
