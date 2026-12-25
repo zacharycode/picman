@@ -80,3 +80,51 @@ func TestPasteLandsInOpenFolder(t *testing.T) {
 	}
 	a.closeDialog()
 }
+
+// TestPasteReceivesPromisedFiles: files copied in a remote-desktop app are
+// promises (their file URL does not exist yet, a preview image rides along);
+// the paste asks for them and stores the real file in the open folder.
+func TestPasteReceivesPromisedFiles(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "Work"), 0o755)
+	createTestPNG(t, filepath.Join(root, "Work", "b.png"), 40, 30, color.RGBA{200, 0, 0, 255})
+	asked := ""
+	oldFiles, oldImage, oldHas, oldGet := clipboardFiles, clipboardImage, clipboardHasPromises, clipboardPromises
+	defer func() {
+		clipboardFiles, clipboardImage, clipboardHasPromises, clipboardPromises = oldFiles, oldImage, oldHas, oldGet
+	}()
+	clipboardFiles = func() []string { return []string{"/nonexistent/remote/shot.png"} }
+	clipboardImage = func() ([]byte, string, bool) { return []byte("preview, not the file"), "preview.png", true }
+	clipboardHasPromises = func() bool { return true }
+	clipboardPromises = func(dest string, _ time.Duration) ([]string, error) {
+		asked = dest
+		p := filepath.Join(dest, "remote shot.png")
+		createTestPNG(t, p, 64, 48, color.RGBA{0, 160, 0, 255})
+		return []string{p}, nil
+	}
+
+	a, v := openTestLibrary(t, root, 1)
+	defer a.Close()
+	defer v.Close()
+	a.navSection.Set(NavLibrary)
+	a.activeFolder.Set("/Work")
+	v.Advance(30 * time.Millisecond)
+	a.PasteFromClipboard()
+	for i := 0; i < 40 && len(a.catalog.Assets) < 2; i++ {
+		v.Advance(30 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
+	}
+	if asked == "" {
+		t.Fatal("promised files were not asked for")
+	}
+	if _, err := os.Stat(filepath.Join(root, "Work", "remote shot.png")); err != nil {
+		t.Fatalf("promised file not pasted into Work: %v", err)
+	}
+	if m := a.activeModal.Peek(); m != ModalNone {
+		t.Fatalf("paste opened dialog %q", m)
+	}
+	if _, err := os.Stat(asked); !os.IsNotExist(err) {
+		t.Fatalf("scratch folder %s left behind", asked)
+	}
+}

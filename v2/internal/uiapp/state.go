@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"maps"
@@ -1280,9 +1281,80 @@ func (a *AppState) OpenCollectForFiles(paths []string) {
 
 // The clipboard readers, swapped in tests so the user's clipboard is left alone.
 var (
-	clipboardFiles = darwin.ReadClipboardFiles
-	clipboardImage = darwin.ReadClipboardImage
+	clipboardFiles       = darwin.ReadClipboardFiles
+	clipboardImage       = darwin.ReadClipboardImage
+	clipboardHasPromises = darwin.ClipboardHasPromises
+	clipboardPromises    = darwin.ReceiveClipboardPromises
 )
+
+// promiseTimeout is how long a paste waits for promised files, which a
+// remote-desktop app may first fetch from the other machine.
+const promiseTimeout = 3 * time.Minute
+
+func existingFiles(paths []string) []string {
+	out := paths[:0:0]
+	for _, p := range paths {
+		if _, err := os.Stat(p); err == nil {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// pastePromised receives the files the clipboard promises (copied in a
+// remote-desktop app) into a scratch folder, off the main thread, then
+// pastes them as files copied in Finder.
+func (a *AppState) pastePromised() {
+	folder, cat := a.pasteFolder(), a.catalog // where the paste was asked for
+	dest, err := os.MkdirTemp("", "picman-paste-")
+	if err != nil {
+		a.ToastError("粘贴", err)
+		return
+	}
+	a.Toast("正在接收复制的文件…")
+	finish := func(paths []string, err error) {
+		if a.catalog != cat {
+			os.RemoveAll(dest)
+			return
+		}
+		if err != nil || len(paths) == 0 {
+			os.RemoveAll(dest)
+			if err == nil {
+				err = errors.New("复制文件的应用没有提供文件")
+			}
+			log.Printf("paste: promised files not received: %v (types %q)", err, darwin.ClipboardTypes())
+			a.ToastError("接收复制的文件", err)
+			return
+		}
+		valid := supportedImages(paths)
+		if len(valid) == 0 {
+			os.RemoveAll(dest)
+			a.Toast("复制的文件中没有支持的图片格式")
+			return
+		}
+		a.collectDraft = filesDraft(valid)
+		if folder != "" {
+			a.storeDraft(folder, "粘贴")
+			os.RemoveAll(dest)
+			return
+		}
+		if a.activeModal.Peek() != ModalNone {
+			os.RemoveAll(dest)
+			a.collectDraft = CollectDraft{}
+			return
+		}
+		a.beginCollect() // the scratch copies stay for the dialog; the system clears them
+	}
+	if a.ctx == nil {
+		finish(clipboardPromises(dest, promiseTimeout))
+		return
+	}
+	ctx := a.ctx
+	go func() {
+		paths, err := clipboardPromises(dest, promiseTimeout)
+		ctx.Post(func() { finish(paths, err) })
+	}()
+}
 
 func supportedImages(paths []string) []string {
 	valid := make([]string, 0, len(paths))
@@ -1327,16 +1399,21 @@ func (a *AppState) PasteFromClipboard() {
 	if a.catalog == nil {
 		return
 	}
+	log.Printf("paste: clipboard types %q", darwin.ClipboardTypes())
 	// Files copied in Finder (or in Picman) come first: they are what
-	// Finder's own Paste would copy.
+	// Finder's own Paste would copy. Files a remote-desktop app copied are
+	// promises, written only when asked; their preview image is not them.
 	var draft CollectDraft
-	if files := clipboardFiles(); len(files) > 0 {
+	if files := existingFiles(clipboardFiles()); len(files) > 0 {
 		valid := supportedImages(files)
 		if len(valid) == 0 {
 			a.Toast("剪贴板中的文件没有支持的图片格式")
 			return
 		}
 		draft = filesDraft(valid)
+	} else if clipboardHasPromises() {
+		a.pastePromised()
+		return
 	} else if data, name, ok := clipboardImage(); ok && len(data) > 0 {
 		draft = CollectDraft{ImageBytes: data, Title: name}
 	} else {
