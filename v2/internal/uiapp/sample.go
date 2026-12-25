@@ -147,6 +147,6 @@ func placeholder(p *ui.Painter, r ui.Rect, swatch string, large, failed bool) {
 	c := s.RGBA(255, 255, 255, .75)
 	y := r.Y + (r.H-size-20)/2
 	p.Icon(icons[icon], ui.Rect{X: r.X + (r.W-size)/2, Y: y, W: size, H: size}, c)
-	l := p.ShapeText(text, s.Of(s.FontSize(11)), r.W)
+	l := p.ShapeText(text, s.Of(s.FontSize(fsMeta)), r.W)
 	p.Text(l, r.X+(r.W-l.Width)/2, y+size+5, c)
 }

@@ -41,7 +41,7 @@ func (a *AppState) renderUnifiedTopBar() {
 
 			// Current location title / breadcrumb (clickable to jump back to 全部素材)
 			ui.Box().
-				Style(s.Padding(4, 6), s.Radius(6), s.Cursor(s.CursorPointer), s.Hover(s.Background(a.tokens().Hover)), hoverFade, s.MaxWidth(180), s.MinWidth(0), s.Overflow(s.Clip)).
+				Style(s.Padding(4, 6), s.Radius(rSM), s.Cursor(s.CursorPointer), s.Hover(s.Background(a.tokens().Hover)), hoverFade, s.MaxWidth(180), s.MinWidth(0), s.Overflow(s.Clip)).
 				OnClick(func() {
 					a.navSection.Set(NavLibrary)
 					a.activeFolder.Set("/")
@@ -67,8 +67,8 @@ func (a *AppState) renderUnifiedTopBar() {
 						}
 						return strings.TrimPrefix(f, "/")
 					}).Style(
-						s.FontSize(13.5),
-						s.FontWeight(s.Weight(600)),
+						s.FontSize(fsLabel),
+						s.FontWeight(wSemibold),
 						s.TextColor(a.tokens().TextStrong),
 						s.SingleLine(true),
 					)
@@ -94,7 +94,7 @@ func (a *AppState) renderUnifiedTopBar() {
 					a.searchInputEl = ui.TextInput(a.searchQuery).
 						Placeholder("搜索素材 (⌘F)").
 						Label("搜索素材").
-						Style(s.MinWidth(0), s.Width(0), s.Grow(1), s.FontSize(12), s.Height(24), s.Padding(0, 2), s.BorderWidth(0), s.Background(func() s.Color { return a.tokens().SearchBg }))
+						Style(s.MinWidth(0), s.Width(0), s.Grow(1), s.FontSize(fsBody), s.Height(24), s.Padding(0, 2), s.BorderWidth(0), s.Background(func() s.Color { return a.tokens().SearchBg }))
 					ui.Show(func() bool { return a.searchQuery.Get() != "" }, func() {
 						a.IconBtn("X", "", "清除搜索", nil, func() { a.searchQuery.Set("") }).Style(s.Width(16), s.Height(16))
 					})
@@ -111,7 +111,7 @@ func (a *AppState) renderUnifiedTopBar() {
 						s.Padding(2),
 						s.Gap(1),
 						s.Align(s.Center),
-						s.Radius(7),
+						s.Radius(rSM),
 						s.Background(tok.Surface2),
 						s.BorderWidth(1),
 						s.BorderColor(tok.Border),
@@ -124,7 +124,7 @@ func (a *AppState) renderUnifiedTopBar() {
 
 				a.IconBtn("Type", "字", "显示/隐藏文件名与角标", func() bool {
 					return a.showCaptions.Get()
-				}, a.ToggleShowCaptions).Style(s.Width(26), s.Height(26), s.Radius(6))
+				}, a.ToggleShowCaptions).Style(s.Width(26), s.Height(26), s.Radius(rSM))
 			})
 
 			ui.Box().Style(s.Width(1), s.Height(14), s.Background(func() s.Color { return a.tokens().BorderHi }))
@@ -137,7 +137,7 @@ func (a *AppState) renderUnifiedTopBar() {
 					a.filterOpen.Set(false)
 					a.libraryMenuOpen.Set(false)
 					a.sortOpen.Update(func(v bool) bool { return !v })
-				}).Style(s.Width(26), s.Height(26), s.Radius(6))
+				}).Style(s.Width(26), s.Height(26), s.Radius(rSM))
 
 				a.IconBtn("line.3.horizontal.decrease.circle", "筛选", "筛选", func() bool {
 					return a.filterOpen.Get() || a.activeKind.Get() != "" || a.thumbFilter.Get() != ThumbFilterAll || a.colorIndex.Get() >= 0 || a.customColorHex.Get() != "" || a.navSection.Get() == NavFavorites
@@ -146,7 +146,7 @@ func (a *AppState) renderUnifiedTopBar() {
 					a.libraryMenuOpen.Set(false)
 					a.advancedFilter = false
 					a.filterOpen.Update(func(v bool) bool { return !v })
-				}).Style(s.Width(26), s.Height(26), s.Radius(6)).ContextMenu(func(m *ui.Menu) {
+				}).Style(s.Width(26), s.Height(26), s.Radius(rSM)).ContextMenu(func(m *ui.Menu) {
 					m.Item("按主色筛选").OnClick(func() { a.filterOpen.Set(false); a.advancedFilter = true; a.filterOpen.Set(true) })
 					m.Item("仅看收藏").OnClick(func() {
 						if a.navSection.Peek() == NavFavorites {
@@ -161,7 +161,7 @@ func (a *AppState) renderUnifiedTopBar() {
 				a.IconBtn("arrow.clockwise", "↻", "刷新资源库", nil, func() {
 					a.RescanCurrentLibrary()
 					a.Toast("正在刷新资源库…")
-				}).Style(s.Width(26), s.Height(26), s.Radius(6))
+				}).Style(s.Width(26), s.Height(26), s.Radius(rSM))
 			})
 
 			ui.Box().Style(s.Width(1), s.Height(14), s.Background(func() s.Color { return a.tokens().BorderHi }))
@@ -169,10 +169,10 @@ func (a *AppState) renderUnifiedTopBar() {
 			// Group 3: Recorder, Inspector & Settings
 			ui.Row().Style(s.Align(s.Center), s.Gap(2)).Children(func() {
 				a.renderRecordButton()
-				a.IconBtn("Smartphone", "", "手机互传", func() bool { return a.activeModal.Get() == ModalPhone }, a.OpenPhoneTransfer).Style(s.Width(26), s.Height(26), s.Radius(6))
+				a.IconBtn("Smartphone", "", "手机互传", func() bool { return a.activeModal.Get() == ModalPhone }, a.OpenPhoneTransfer).Style(s.Width(26), s.Height(26), s.Radius(rSM))
 				a.IconBtn("sidebar.right", "◧", "显示/隐藏右侧信息栏", func() bool {
 					return a.inspectorOpen.Get()
-				}, a.ToggleInspector).Style(s.Width(26), s.Height(26), s.Radius(6))
+				}, a.ToggleInspector).Style(s.Width(26), s.Height(26), s.Radius(rSM))
 
 				a.IconBtn("slider.horizontal.3", "⚙", "偏好设置", func() bool {
 					return a.activeModal.Get() == ModalSettings
@@ -182,7 +182,7 @@ func (a *AppState) renderUnifiedTopBar() {
 					} else {
 						a.OpenSettings()
 					}
-				}).Style(s.Width(26), s.Height(26), s.Radius(6))
+				}).Style(s.Width(26), s.Height(26), s.Radius(rSM))
 			})
 		})
 }
@@ -195,7 +195,7 @@ func (a *AppState) segmentedViewBtn(iconName, label string, mode ViewMode) {
 		Style(
 			s.Width(26),
 			s.Height(20),
-			s.Radius(5),
+			s.Radius(rSM),
 			s.Cursor(s.CursorPointer),
 			hoverFade,
 		).
@@ -266,9 +266,9 @@ func (a *AppState) renderActiveFilterBar() {
 						).
 						Children(func() {
 							if dot != nil {
-								ui.Box().Style(s.Width(10), s.Height(10), s.Radius(5), s.Background(*dot), s.BorderWidth(0.5), s.BorderColor(s.RGBA(0, 0, 0, 0.2)))
+								ui.Box().Style(s.Width(10), s.Height(10), s.Radius(rSM), s.Background(*dot), s.BorderWidth(0.5), s.BorderColor(s.RGBA(0, 0, 0, 0.2)))
 							}
-							ui.Text(label).Style(s.FontSize(11.5), s.TextColor(tok.Text), s.NoWrap(true))
+							ui.Text(label).Style(s.FontSize(fsMeta), s.TextColor(tok.Text), s.NoWrap(true))
 							a.IconBtn("X", "", "移除筛选 "+label, nil, onRemove).Style(s.Width(16), s.Height(16))
 						})
 				}
@@ -305,7 +305,7 @@ func (a *AppState) renderActiveFilterBar() {
 
 				ui.Spacer()
 				ui.Text("清除全部").
-					Style(s.FontSize(11.5), s.TextColor(tok.Text2), s.Padding(2, 6), s.Radius(4), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.Hover)), hoverFade).
+					Style(s.FontSize(fsMeta), s.TextColor(tok.Text2), s.Padding(2, 6), s.Radius(rXS), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.Hover)), hoverFade).
 					OnClick(a.ClearAllFilters)
 			})
 	})
@@ -379,7 +379,7 @@ func (a *AppState) renderMultiSelectBar() {
 				ui.Text(func() string {
 					_ = a.selectionRev.Get()
 					return fmt.Sprintf("已选 %d 项", len(a.selectedSet))
-				}).Style(s.Width(countW), s.Padding(0, 0, 0, 8), s.FontSize(12.5), s.FontWeight(s.Semibold), s.NoWrap(true),
+				}).Style(s.Width(countW), s.Padding(0, 0, 0, 8), s.FontSize(fsBody), s.FontWeight(wSemibold), s.NoWrap(true),
 					s.TextColor(func() s.Color { return a.tokens().Text }))
 				ui.Box().Label("取消选择").Tooltip("取消选择 (Esc)").
 					Style(s.Width(26), s.Height(26), s.Radius(13), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
@@ -396,7 +396,7 @@ func (a *AppState) renderMultiSelectBar() {
 								col, hover = a.tokens().Danger, a.tokens().DangerBg
 							}
 							ui.Box().Label(b.label).Tooltip(b.label).
-								Style(s.Width(btnW), s.Height(btnW), s.Radius(8), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+								Style(s.Width(btnW), s.Height(btnW), s.Radius(rMD), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
 									s.Hover(s.Background(hover)), hoverFade).
 								OnClick(b.fn).
 								Children(func() { RenderSymbol(b.icon, 16, col, "") })
@@ -432,17 +432,17 @@ func (a *AppState) renderStatusBar() {
 					return fmt.Sprintf("%d 个素材 · 已选择 %d 个", visCount, selCount)
 				}
 				return fmt.Sprintf("%d 个素材", visCount)
-			}).Style(s.FontSize(11), s.TextColor(func() s.Color { return a.tokens().Muted }))
+			}).Style(s.FontSize(fsMeta), s.TextColor(func() s.Color { return a.tokens().Muted }))
 
 			ui.Show(a.thumbRunning, func() {
-				ui.Text(a.thumbProgress).Style(s.FontSize(11), s.TextColor(func() s.Color { return a.tokens().Accent }))
+				ui.Text(a.thumbProgress).Style(s.FontSize(fsMeta), s.TextColor(func() s.Color { return a.tokens().Accent }))
 			})
 			a.renderJobProgress()
 
 			ui.Spacer()
 
 			ui.Show(func() bool { return a.statusMsg.Get() != "" }, func() {
-				ui.Text(a.statusMsg).Style(s.FontSize(11), s.TextColor(func() s.Color { return a.tokens().Muted }), s.SingleLine(true), s.MaxWidth(240))
+				ui.Text(a.statusMsg).Style(s.FontSize(fsMeta), s.TextColor(func() s.Color { return a.tokens().Muted }), s.SingleLine(true), s.MaxWidth(240))
 			})
 
 			// Refined Apple-native precision grid density control tucked cleanly at bottom-right
@@ -460,7 +460,7 @@ func (a *AppState) footerDensityBtn(iconName, label string, fn func()) {
 	ui.Box().
 		Label(label).
 		Tooltip(label).
-		Style(s.Width(20), s.Height(20), s.Radius(4), s.Cursor(s.CursorPointer), s.Hover(s.Background(a.tokens().Hover)), hoverFade).
+		Style(s.Width(20), s.Height(20), s.Radius(rXS), s.Cursor(s.CursorPointer), s.Hover(s.Background(a.tokens().Hover)), hoverFade).
 		OnClick(fn).
 		Draw(func(p *ui.Painter, r ui.Rect) {
 			if icon := icons[iconName]; icon != nil {
@@ -481,7 +481,7 @@ func (a *AppState) renderSortAndFilterPopovers() {
 			Style(
 				s.Position(s.Absolute),
 				s.Top(TopBarHeight+4), s.Right(130), s.Width(190), s.Shadow(s.BoxShadow{Y: 7, Blur: 16, Color: s.RGBA(0, 0, 0, .22)}),
-				s.Radius(8),
+				s.Radius(rMD),
 				s.Padding(6),
 				s.Gap(2),
 				s.Background(func() s.Color { return a.tokens().Surface }),
@@ -490,7 +490,7 @@ func (a *AppState) renderSortAndFilterPopovers() {
 				popIn,
 			).
 			Children(func() {
-				ui.Text("排序方式").Style(s.FontSize(10.5), s.TextColor(func() s.Color { return a.tokens().Muted }), s.Padding(4, 8))
+				ui.Text("排序方式").Style(s.FontSize(fsBadge), s.TextColor(func() s.Color { return a.tokens().Muted }), s.Padding(4, 8))
 				a.sortOptionRow("名称", func() bool { return a.sortField.Get() == library.SortName }, func() {
 					a.sortField.Set(library.SortName)
 					a.sortOpen.Set(false)
@@ -518,7 +518,7 @@ func (a *AppState) renderSortAndFilterPopovers() {
 					a.ScheduleSavePrefs()
 				})
 				ui.Divider()
-				ui.Text("排列顺序").Style(s.FontSize(10.5), s.TextColor(func() s.Color { return a.tokens().Muted }), s.Padding(4, 8))
+				ui.Text("排列顺序").Style(s.FontSize(fsBadge), s.TextColor(func() s.Color { return a.tokens().Muted }), s.Padding(4, 8))
 				a.sortOptionRow("升序", func() bool { return !a.sortDesc.Get() }, func() {
 					a.sortDesc.Set(false)
 					a.sortOpen.Set(false)
@@ -534,9 +534,9 @@ func (a *AppState) renderSortAndFilterPopovers() {
 
 	ui.Show(a.filterOpen, func() {
 		tok := a.tokens()
-		ui.Column().Style(s.Position(s.Absolute), s.Top(TopBarHeight+4), s.Right(100), s.Width(226), s.Padding(12), s.Gap(10), s.BorderWidth(1), s.BorderColor(tok.BorderHi), s.Radius(8), s.Background(tok.Surface), s.Shadow(s.BoxShadow{Y: 10, Blur: 22, Color: s.RGBA(0, 0, 0, .24)}), popIn).Children(func() {
+		ui.Column().Style(s.Position(s.Absolute), s.Top(TopBarHeight+4), s.Right(100), s.Width(226), s.Padding(12), s.Gap(10), s.BorderWidth(1), s.BorderColor(tok.BorderHi), s.Radius(rMD), s.Background(tok.Surface), s.Shadow(s.BoxShadow{Y: 10, Blur: 22, Color: s.RGBA(0, 0, 0, .24)}), popIn).Children(func() {
 			line(func() {
-				ui.Text("筛选").Style(s.FontSize(12), s.FontWeight(s.Weight(600)))
+				ui.Text("筛选").Style(s.FontSize(fsBody), s.FontWeight(wSemibold))
 				ui.Spacer()
 				a.IconBtn("X", "", "关闭筛选", nil, func() { a.filterOpen.Set(false) }).Style(s.Height(22), s.Width(22))
 			})
@@ -552,8 +552,8 @@ func (a *AppState) renderSortAndFilterPopovers() {
 				status := ui.NewSignal(states[a.thumbFilter.Peek()])
 				choice := func(name string, v *ui.Signal[string], items []string) {
 					ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-						ui.Text(name).Style(s.FontSize(11.5), s.TextColor(tok.Text2))
-						ui.Select(v, items).Label(name+"筛选").Style(s.Width(s.Fill), s.Height(27), s.FontSize(12))
+						ui.Text(name).Style(s.FontSize(fsMeta), s.TextColor(tok.Text2))
+						ui.Select(v, items).Label(name+"筛选").Style(s.Width(s.Fill), s.Height(27), s.FontSize(fsBody))
 					})
 				}
 				choice("文件类型", kind, []string{"全部类型", "PNG", "JPG", "WEBP", "GIF", "AVIF", "SVG", "PDF", "HEIC", "JXL", "视频"})
@@ -578,18 +578,18 @@ func (a *AppState) renderSortAndFilterPopovers() {
 			// Always include the OKLab color wall directly inside FilterPopover (no hidden right-click needed!)
 			ui.Column().Style(s.Gap(6)).Children(func() {
 				ui.Row().Style(s.Align(s.Center)).Children(func() {
-					ui.Text("按主色筛选").Style(s.FontSize(11), s.TextColor(func() s.Color { return a.tokens().Text2 }))
+					ui.Text("按主色筛选").Style(s.FontSize(fsMeta), s.TextColor(func() s.Color { return a.tokens().Text2 }))
 					ui.Spacer()
 					ui.Text(func() string {
 						return fmt.Sprintf("占比 ≥ %.0f%%", a.colorMinShare.Get()*100)
-					}).Style(s.FontSize(10.5), s.TextColor(func() s.Color { return a.tokens().Muted }))
+					}).Style(s.FontSize(fsBadge), s.TextColor(func() s.Color { return a.tokens().Muted }))
 				})
 				ui.Row().Style(s.Wrap(true), s.Gap(6)).Children(func() {
 					for idx, sw := range ColorWall {
 						i := idx
 						col := s.RGB(sw.R, sw.G, sw.B)
 						ui.Box().
-							Style(s.Width(20), s.Height(20), s.Radius(10), s.Background(col), s.Cursor(s.CursorPointer)).
+							Style(s.Width(20), s.Height(20), s.Radius(rLG), s.Background(col), s.Cursor(s.CursorPointer)).
 							Style(s.BorderWidth(func() float32 {
 								if a.colorIndex.Get() == i {
 									return 2.5
@@ -616,7 +616,7 @@ func (a *AppState) renderSortAndFilterPopovers() {
 
 			ui.Divider()
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-				ui.Text("最低评分").Style(s.FontSize(11), s.TextColor(func() s.Color { return a.tokens().Text2 }), s.Grow(1))
+				ui.Text("最低评分").Style(s.FontSize(fsMeta), s.TextColor(func() s.Color { return a.tokens().Text2 }), s.Grow(1))
 				a.renderRatingStars(a.minRating.Get, func(n int) {
 					if a.minRating.Peek() == n {
 						a.minRating.Set(0)
@@ -644,7 +644,7 @@ func (a *AppState) sortOptionRow(label string, activeFn func() bool, onClick fun
 			s.Width(s.Fill),
 			s.Height(28),
 			s.Padding(0, 8),
-			s.Radius(5),
+			s.Radius(rSM),
 			s.Align(s.Center),
 			s.Cursor(s.CursorPointer),
 			s.Hover(s.Background(s.Palette.SurfaceHover)),
@@ -658,7 +658,7 @@ func (a *AppState) sortOptionRow(label string, activeFn func() bool, onClick fun
 		})).
 		OnClick(onClick).
 		Children(func() {
-			ui.Text(label).Style(s.FontSize(12), s.Grow(1), s.TextColor(func() s.Color {
+			ui.Text(label).Style(s.FontSize(fsBody), s.Grow(1), s.TextColor(func() s.Color {
 				if activeFn() {
 					return a.tokens().Accent
 				}
@@ -669,6 +669,6 @@ func (a *AppState) sortOptionRow(label string, activeFn func() bool, onClick fun
 					return "✓"
 				}
 				return ""
-			}).Style(s.FontSize(12), s.TextColor(func() s.Color { return a.tokens().Accent }))
+			}).Style(s.FontSize(fsBody), s.TextColor(func() s.Color { return a.tokens().Accent }))
 		})
 }

@@ -971,7 +971,7 @@ func (l *LightboxState) renderDetailTopBar() {
 					s.Width(28),
 					s.Height(28),
 					s.NoShrink(true),
-					s.Radius(7),
+					s.Radius(rSM),
 					s.Cursor(s.CursorPointer),
 					s.Hover(s.Background(hoverBg)),
 					hoverFade,
@@ -1016,7 +1016,7 @@ func (l *LightboxState) renderDetailTopBar() {
 						s.Height(28),
 						s.Padding(0, 9, 0, 7),
 						s.Gap(4),
-						s.Radius(7),
+						s.Radius(rSM),
 						s.Align(s.Center),
 						s.NoShrink(true),
 						s.Cursor(s.CursorPointer),
@@ -1027,7 +1027,7 @@ func (l *LightboxState) renderDetailTopBar() {
 					OnClick(l.Close).
 					Children(func() {
 						RenderSymbol("ArrowLeft", 14, textStrong, "←")
-						ui.Text("返回").Style(s.FontSize(12), s.FontWeight(s.Weight(500)), s.TextColor(textStrong))
+						ui.Text("返回").Style(s.FontSize(fsBody), s.FontWeight(wMedium), s.TextColor(textStrong))
 					})
 
 				// File Name + Quiet Specs Summary
@@ -1039,7 +1039,7 @@ func (l *LightboxState) renderDetailTopBar() {
 							return r.Name
 						}
 						return ""
-					}).Style(s.FontSize(13), s.FontWeight(s.Weight(600)), s.TextColor(textStrong), s.SingleLine(true))
+					}).Style(s.FontSize(fsLabel), s.FontWeight(wSemibold), s.TextColor(textStrong), s.SingleLine(true))
 
 					ui.Text(func() string {
 						_ = l.app.filterRev.Get()
@@ -1050,7 +1050,7 @@ func (l *LightboxState) renderDetailTopBar() {
 							return fmt.Sprintf("%d / %d · %s · %d × %d · %s", pos+1, total, upperKindLabel(string(r.Kind)), r.Width, r.Height, FormatKB(r.SizeKB))
 						}
 						return fmt.Sprintf("%d / %d", pos+1, total)
-					}).Style(s.FontSize(11.5), s.TextColor(textMuted), s.NoWrap(true), s.NoShrink(true))
+					}).Style(s.FontSize(fsMeta), s.TextColor(textMuted), s.NoWrap(true), s.NoShrink(true))
 				})
 
 				// Right Quick Actions: Favorite | Copy | Finder | Share | Inspector
@@ -1058,7 +1058,7 @@ func (l *LightboxState) renderDetailTopBar() {
 					favBox := ui.Box().
 						Label("收藏素材").
 						Tooltip("收藏 / 取消收藏 (F)").
-						Style(s.Width(28), s.Height(28), s.Radius(7), s.Cursor(s.CursorPointer), s.Hover(s.Background(hoverBg)), hoverFade).
+						Style(s.Width(28), s.Height(28), s.Radius(rSM), s.Cursor(s.CursorPointer), s.Hover(s.Background(hoverBg)), hoverFade).
 						OnClick(l.app.ToggleFavoriteSelected).
 						Draw(func(p *ui.Painter, r ui.Rect) {
 							_ = l.app.selectionRev.Get()
@@ -1229,7 +1229,7 @@ func (l *LightboxState) renderFloatingStageControls() {
 								OnClick(l.ResetZoom).
 								Children(func() {
 									ui.Text(func() string { return fmt.Sprintf("%.0f%%", l.zoom.Get()*100) }).
-										Style(s.FontSize(11.5), s.FontWeight(s.Weight(500)), s.TextColor(iconCol))
+										Style(s.FontSize(fsMeta), s.FontWeight(wMedium), s.TextColor(iconCol))
 								})
 							pillBtn("放大", "plus.magnifyingglass", func() { l.ZoomBy(1.25) })
 							ui.Box().
@@ -1238,7 +1238,7 @@ func (l *LightboxState) renderFloatingStageControls() {
 								Style(s.Height(26), s.Padding(0, 7), s.Radius(13), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(hoverBg)), hoverFade).
 								OnClick(l.ToggleActualSize).
 								Children(func() {
-									ui.Text("1:1").Style(s.FontSize(11), s.FontWeight(s.Weight(600)), s.TextColor(iconCol))
+									ui.Text("1:1").Style(s.FontSize(fsMeta), s.FontWeight(wSemibold), s.TextColor(iconCol))
 								})
 
 							ui.Box().Style(s.Width(1), s.Height(15), s.Margin(0, 4), s.Background(sepCol))

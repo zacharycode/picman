@@ -165,7 +165,7 @@ func (a *AppState) modalOCR() {
 	tok := a.tokens()
 	a.modalCard(476, func() {
 		line(func() {
-			ui.Text("识别文字").Style(s.FontSize(14), s.FontWeight(s.Weight(600)))
+			ui.Text("识别文字").Style(s.FontSize(fsTitle), s.FontWeight(wSemibold))
 			ui.Spacer()
 			a.IconBtn("X", "", "关闭识别", nil, a.closeDialog)
 		})
@@ -178,7 +178,7 @@ func (a *AppState) modalOCR() {
 				s.Padding(2),
 				s.Gap(2),
 				s.Align(s.Center),
-				s.Radius(7),
+				s.Radius(rSM),
 				s.Background(tok.Surface2),
 				s.BorderWidth(1),
 				s.BorderColor(tok.Border),
@@ -188,7 +188,7 @@ func (a *AppState) modalOCR() {
 					isActive := func() bool { return a.ocrUsingCloud.Get() == cloud }
 					ui.Box().
 						Label(label).
-						Style(s.Width(0), s.Grow(1), s.Height(24), s.Radius(5), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), hoverFade).
+						Style(s.Width(0), s.Grow(1), s.Height(24), s.Radius(rSM), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), hoverFade).
 						Style(s.Background(func() s.Color {
 							if isActive() {
 								return tok.Surface
@@ -211,11 +211,11 @@ func (a *AppState) modalOCR() {
 							a.startOCRForIndex(idx, cloud)
 						}).
 						Children(func() {
-							ui.Text(label).Style(s.FontSize(11.5), s.FontWeight(func() s.Weight {
+							ui.Text(label).Style(s.FontSize(fsMeta), s.FontWeight(func() s.Weight {
 								if isActive() {
-									return s.Weight(500)
+									return wMedium
 								}
-								return s.Weight(400)
+								return wRegular
 							}), s.TextColor(func() s.Color {
 								if isActive() {
 									return tok.TextStrong
@@ -236,7 +236,7 @@ func (a *AppState) modalOCR() {
 						return "正在通过 OCR.space 在线补充识别…"
 					}
 					return "正在通过 Apple Vision 本机识别…"
-				}).Style(s.FontSize(12), s.TextColor(tok.Text2))
+				}).Style(s.FontSize(fsBody), s.TextColor(tok.Text2))
 			})
 		})
 		ui.Show(func() bool { return !a.ocrRunning.Get() }, func() {
@@ -249,20 +249,20 @@ func (a *AppState) modalOCR() {
 						return fmt.Sprintf("OCR.space (%s) · 耗时 %d ms", a.ocrLanguage.Get(), a.ocrElapsedMs)
 					}
 					return fmt.Sprintf("Apple Vision 本机 · 耗时 %d ms", a.ocrElapsedMs)
-				}).Style(s.FontSize(11.5), s.TextColor(tok.Muted), s.Grow(1), s.SingleLine(true))
+				}).Style(s.FontSize(fsMeta), s.TextColor(tok.Muted), s.Grow(1), s.SingleLine(true))
 
 				ui.Show(func() bool {
 					return a.ocrUsingCloud.Get() && strings.TrimSpace(a.ocrKey.Get()) == ""
 				}, func() {
 					ui.Text("前往配置 Key").
-						Style(s.FontSize(11.5), s.TextColor(tok.Accent), s.Cursor(s.CursorPointer), s.NoShrink(true)).
+						Style(s.FontSize(fsMeta), s.TextColor(tok.Accent), s.Cursor(s.CursorPointer), s.NoShrink(true)).
 						OnClick(func() {
 							a.settingsTab.Set("about")
 							a.OpenSettings()
 						})
 				})
 			})
-			ui.TextArea(a.ocrText).Label("识别结果").Style(s.Width(s.Fill), s.Height(190), s.FontSize(13))
+			ui.TextArea(a.ocrText).Label("识别结果").Style(s.Width(s.Fill), s.Height(190), s.FontSize(fsLabel))
 		})
 		disabled := func() bool { return a.ocrRunning.Get() || strings.TrimSpace(a.ocrText.Get()) == "" }
 		line(func() {

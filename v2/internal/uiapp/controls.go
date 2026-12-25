@@ -110,12 +110,21 @@ func (a *AppState) stepFolder(d int) {
 }
 func (a *AppState) action(label, icon string, fn func()) ui.Element {
 	tok := a.tokens()
-	return ui.Row().Label(label).Style(s.Height(30), s.MinWidth(0), s.NoShrink(true), s.Padding(0, 6), s.Radius(5), s.BorderWidth(1), s.BorderColor(tok.BorderHi), s.Background(tok.Hover), s.Justify(s.Center), s.Align(s.Center), s.Gap(5), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.HoverStrong)), hoverFade).OnClick(fn).Children(func() {
+	// The secondary button of the design system: a raised face on cards and
+	// bars, as macOS push buttons; the face is the surface, its edge a
+	// hairline with a soft drop.
+	face, edge := tok.Surface, tok.BorderHi
+	if ui.Untrack(func() bool { return a.ctx != nil && a.ctx.Theme() != nil && a.ctx.Theme().Dark }) {
+		face = tok.Surface2
+	}
+	return ui.Row().Label(label).Style(s.Height(hControl), s.MinWidth(0), s.NoShrink(true), s.Padding(0, sp2), s.Radius(rSM), s.BorderWidth(1), s.BorderColor(edge), s.Background(face),
+		s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(0, 0, 0, 0.04)}),
+		s.Justify(s.Center), s.Align(s.Center), s.Gap(5), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.Surface2)), s.Pressed(s.Background(tok.HoverStrong)), hoverFade).OnClick(fn).Children(func() {
 		if icon != "" {
-			RenderSymbol(icon, 13, tok.Text, "")
+			RenderSymbol(icon, 13, tok.Text2, "")
 		}
 		if label != "" {
-			ui.Text(label).Style(s.FontSize(11.5), s.SingleLine(true))
+			ui.Text(label).Style(s.FontSize(fsBody), s.TextColor(tok.Text), s.SingleLine(true))
 		}
 	})
 }

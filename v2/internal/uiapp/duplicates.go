@@ -203,7 +203,7 @@ func (a *AppState) renderDuplicatesBar() {
 					msg += fmt.Sprintf("（%d 张未生成缩略图，未参与画面比对）", a.dupMissing)
 				}
 				return msg
-			}).Style(s.FontSize(11.5), s.TextColor(tok.Text2), s.Grow(1), s.MinWidth(0))
+			}).Style(s.FontSize(fsMeta), s.TextColor(tok.Text2), s.Grow(1), s.MinWidth(0))
 			a.action("重新比对", "arrow.clockwise", a.startDuplicateSearch).Disabled(a.dupRunning)
 			a.action("选中多余副本", "Copy", a.SelectDuplicateExtras).Disabled(func() bool {
 				_ = a.dupRev.Get()

@@ -308,7 +308,7 @@ func (a *AppState) renderCommandPalette() {
 							Label("命令面板").
 							Style(
 								s.Width(520),
-								s.Radius(12),
+								s.Radius(rXL),
 								s.Background(tok.Surface),
 								s.BorderWidth(1),
 								s.BorderColor(tok.BorderHi),
@@ -335,8 +335,8 @@ func (a *AppState) renderCommandPalette() {
 											OnSubmit(a.runSelectedPaletteCommand).
 											AutoFocus().
 											Label("命令面板搜索").
-											Style(s.Width(0), s.Grow(1), s.Height(30), s.FontSize(13.5), s.BorderWidth(0), s.Background(tok.Surface))
-										ui.Text("ESC").Style(s.FontSize(10), s.TextColor(tok.Muted), s.Padding(2, 5), s.Radius(4), s.Background(tok.Surface2), s.BorderWidth(1), s.BorderColor(tok.Border))
+											Style(s.Width(0), s.Grow(1), s.Height(30), s.FontSize(fsLabel), s.BorderWidth(0), s.Background(tok.Surface))
+										ui.Text("ESC").Style(s.FontSize(fsBadge), s.TextColor(tok.Muted), s.Padding(2, 5), s.Radius(rXS), s.Background(tok.Surface2), s.BorderWidth(1), s.BorderColor(tok.Border))
 									})
 
 								// Reset selection index whenever query changes
@@ -353,7 +353,7 @@ func (a *AppState) renderCommandPalette() {
 											cmds := a.filteredPaletteCommands(q)
 											if len(cmds) == 0 {
 												ui.Box().Style(s.Width(s.Fill), s.Padding(26, 12), s.Align(s.Center)).Children(func() {
-													ui.Text("没有匹配的文件夹、标签或命令").Style(s.FontSize(12.5), s.TextColor(tok.Muted))
+													ui.Text("没有匹配的文件夹、标签或命令").Style(s.FontSize(fsBody), s.TextColor(tok.Muted))
 												})
 												return
 											}
@@ -363,7 +363,7 @@ func (a *AppState) renderCommandPalette() {
 												cmd := c
 												if cmd.group != lastGroup {
 													lastGroup = cmd.group
-													ui.Text(cmd.group).Style(s.FontSize(10.5), s.FontWeight(s.Weight(600)), s.TextColor(tok.Muted), s.Padding(6, 10, 3, 10))
+													ui.Text(cmd.group).Style(s.FontSize(fsBadge), s.FontWeight(wSemibold), s.TextColor(tok.Muted), s.Padding(6, 10, 3, 10))
 												}
 												isSel := ui.NewMemo(func() bool { return a.paletteIdx.Get() == idx })
 												ui.Row().
@@ -373,7 +373,7 @@ func (a *AppState) renderCommandPalette() {
 														s.Height(34),
 														s.Padding(0, 10),
 														s.Gap(9),
-														s.Radius(7),
+														s.Radius(rSM),
 														s.Align(s.Center),
 														s.Cursor(s.CursorPointer),
 														s.Hover(s.Background(tok.Hover)),
@@ -393,14 +393,14 @@ func (a *AppState) renderCommandPalette() {
 													}).
 													Children(func() {
 														RenderSymbol(cmd.icon, 14, tok.Text2, "")
-														ui.Text(cmd.title).Style(s.FontSize(12.5), s.FontWeight(s.Weight(500)), s.TextColor(tok.TextStrong), s.SingleLine(true))
+														ui.Text(cmd.title).Style(s.FontSize(fsBody), s.FontWeight(wMedium), s.TextColor(tok.TextStrong), s.SingleLine(true))
 														if cmd.subtitle != "" {
-															ui.Text(cmd.subtitle).Style(s.FontSize(11.5), s.TextColor(tok.Muted), s.Grow(1), s.SingleLine(true))
+															ui.Text(cmd.subtitle).Style(s.FontSize(fsMeta), s.TextColor(tok.Muted), s.Grow(1), s.SingleLine(true))
 														} else {
 															ui.Spacer()
 														}
 														if cmd.shortcut != "" {
-															ui.Text(cmd.shortcut).Style(s.FontSize(11), s.TextColor(tok.Muted), s.Padding(1, 5), s.Radius(4), s.Background(tok.Surface2), s.BorderWidth(1), s.BorderColor(tok.Border))
+															ui.Text(cmd.shortcut).Style(s.FontSize(fsMeta), s.TextColor(tok.Muted), s.Padding(1, 5), s.Radius(rXS), s.Background(tok.Surface2), s.BorderWidth(1), s.BorderColor(tok.Border))
 														}
 													})
 											}
@@ -420,7 +420,7 @@ func (a *AppState) renderCommandPalette() {
 										s.BorderColor(tok.Border),
 									).
 									Children(func() {
-										ui.Text("↑↓ 选择 · ↵ 执行 · Esc 关闭 · 支持中文拼音首字母").Style(s.FontSize(11), s.TextColor(tok.Muted))
+										ui.Text("↑↓ 选择 · ↵ 执行 · Esc 关闭 · 支持中文拼音首字母").Style(s.FontSize(fsMeta), s.TextColor(tok.Muted))
 									})
 							})
 					})

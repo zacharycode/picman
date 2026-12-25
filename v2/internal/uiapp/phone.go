@@ -308,7 +308,7 @@ func (a *AppState) renderPhoneModal() {
 	n := len(a.SelectedFilePaths())
 	a.modalCard(420, func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-			ui.Text("手机互传").Style(s.FontSize(14), s.FontWeight(s.Bold))
+			ui.Text("手机互传").Style(s.FontSize(fsTitle), s.FontWeight(wSemibold))
 			ui.Spacer()
 			a.IconBtn("X", "", "关闭", nil, a.closeDialog).Style(s.Width(22), s.Height(22))
 		})
@@ -319,7 +319,7 @@ func (a *AppState) renderPhoneModal() {
 			code, err := qr.Encode(p.url.Peek(), qr.M)
 			ui.Row().Style(s.Width(s.Fill), s.Gap(16), s.Align(s.Center)).Children(func() {
 				ui.Box().Label("二维码").
-					Style(s.Width(150), s.Height(150), s.NoShrink(true), s.Radius(8), s.Background(s.Hex("#FFFFFF"))).
+					Style(s.Width(150), s.Height(150), s.NoShrink(true), s.Radius(rMD), s.Background(s.Hex("#FFFFFF"))).
 					Draw(func(pt *ui.Painter, r ui.Rect) {
 						if err != nil {
 							return
@@ -336,7 +336,7 @@ func (a *AppState) renderPhoneModal() {
 						}
 					})
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(6)).Children(func() {
-					ui.Text("用手机相机扫码").Style(s.FontSize(13), s.FontWeight(s.Medium))
+					ui.Text("用手机相机扫码").Style(s.FontSize(fsLabel), s.FontWeight(wMedium))
 					hint(fmt.Sprintf("在打开的网页里选择照片或视频，会传到「%s」。手机和电脑需连同一个 Wi-Fi。", strings.TrimPrefix(func() string {
 						p.mu.Lock()
 						defer p.mu.Unlock()
@@ -350,12 +350,12 @@ func (a *AppState) renderPhoneModal() {
 							return fmt.Sprintf("已收到 %d 个", c)
 						}
 						return ""
-					}).Style(s.FontSize(12), s.TextColor(tok.Accent))
+					}).Style(s.FontSize(fsBody), s.TextColor(tok.Accent))
 				})
 			})
 		})
 		line(func() {
-			ui.Text("关闭此窗口后，扫码链接即失效。").Style(s.FontSize(11), s.TextColor(tok.Muted))
+			ui.Text("关闭此窗口后，扫码链接即失效。").Style(s.FontSize(fsMeta), s.TextColor(tok.Muted))
 			ui.Spacer()
 			if n > 0 {
 				a.action(fmt.Sprintf("隔空投送 %d 张", n), "AirDrop", a.AirDropSelected)

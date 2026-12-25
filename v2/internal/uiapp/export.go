@@ -212,23 +212,23 @@ func (a *AppState) renderExportModal() {
 	tok := a.tokens()
 	count := len(a.selectedSet)
 	a.modalCard(400, func() {
-		ui.Text(fmt.Sprintf("导出 %d 个素材", count)).Style(s.FontSize(14), s.FontWeight(s.Bold))
+		ui.Text(fmt.Sprintf("导出 %d 个素材", count)).Style(s.FontSize(fsTitle), s.FontWeight(wSemibold))
 		hint("导出副本到资源库以外的文件夹，不会改动原图。照片的拍摄信息、位置和色彩配置会一并保留。")
 		ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-			ui.Text("格式").Style(s.FontSize(11.5), s.TextColor(tok.Text2))
-			ui.Select(a.exportFormat, exportFormats).Label("导出格式").Style(s.Width(s.Fill), s.Height(27), s.FontSize(12))
+			ui.Text("格式").Style(s.FontSize(fsMeta), s.TextColor(tok.Text2))
+			ui.Select(a.exportFormat, exportFormats).Label("导出格式").Style(s.Width(s.Fill), s.Height(27), s.FontSize(fsBody))
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-			ui.Checkbox(a.exportResize, "限制最长边").Style(s.Grow(1), s.FontSize(12))
+			ui.Checkbox(a.exportResize, "限制最长边").Style(s.Grow(1), s.FontSize(fsBody))
 			ui.NumberInput(a.exportMaxEdge, 64, 16000, 1).Style(s.Width(110)).Disabled(func() bool { return !a.exportResize.Get() })
-			ui.Text("px").Style(s.FontSize(11), s.TextColor(tok.Muted))
+			ui.Text("px").Style(s.FontSize(fsMeta), s.TextColor(tok.Muted))
 		})
 		ui.Show(func() bool {
 			f := a.exportFormat.Get()
 			return f == "JPG" || f == "HEIC" || f == "WebP" || f == "JPEG XL"
 		}, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-				ui.Text(func() string { return fmt.Sprintf("质量 %.0f", a.exportQuality.Get()) }).Style(s.FontSize(11.5), s.TextColor(tok.Text2))
+				ui.Text(func() string { return fmt.Sprintf("质量 %.0f", a.exportQuality.Get()) }).Style(s.FontSize(fsMeta), s.TextColor(tok.Text2))
 				ui.Slider(a.exportQuality, 30, 100).Style(s.Width(s.Fill), s.Height(22))
 				ui.Show(func() bool { f := a.exportFormat.Get(); return f == "WebP" || f == "JPEG XL" }, func() {
 					hint("质量 100 为无损。由 JPG 导出的 JPEG XL 会尽量无损转码。")

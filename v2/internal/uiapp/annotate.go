@@ -329,7 +329,7 @@ func drawAnnOp(p *ui.Painter, r ui.Rect, op *annOp) {
 		p.StrokePolyline(pts, w, op.color)
 	case annText:
 		size := max(8, op.size*L)
-		lay := p.ShapeText(op.text, s.Of(s.FontSize(size), s.FontWeight(s.Bold)), max(40, r.X+r.W-x0))
+		lay := p.ShapeText(op.text, s.Of(s.FontSize(size), s.FontWeight(wSemibold)), max(40, r.X+r.W-x0))
 		halo := s.RGBA(255, 255, 255, .9)
 		if lum(op.color) > 0.6 {
 			halo = s.RGBA(0, 0, 0, .75)
@@ -446,8 +446,8 @@ func (l *LightboxState) renderAnnotator() {
 						c := annColors[an.color.Peek()]
 						in := ui.TextInput(an.draft).Placeholder("输入文字，回车完成").
 							OnSubmit(an.commitText)
-						in.Style(s.Position(s.Absolute), s.Left(x-6), s.Top(y), s.MinWidth(160), s.Height(size*1.25+8), s.FontSize(size), s.FontWeight(s.Bold),
-							s.TextColor(c), s.Background(s.RGBA(255, 255, 255, .18)), s.BorderWidth(1), s.BorderColor(tok.Accent), s.Radius(4), s.Padding(0, 5)).
+						in.Style(s.Position(s.Absolute), s.Left(x-6), s.Top(y), s.MinWidth(160), s.Height(size*1.25+8), s.FontSize(size), s.FontWeight(wSemibold),
+							s.TextColor(c), s.Background(s.RGBA(255, 255, 255, .18)), s.BorderWidth(1), s.BorderColor(tok.Accent), s.Radius(rXS), s.Padding(0, 5)).
 							AutoFocus()
 						an.textInput = in.Element
 					})
@@ -460,7 +460,7 @@ func (an *annotator) renderToolbar(tok PaletteTokens) {
 	a := an.app
 	btn := func(icon, label string, on func() bool, fn func()) ui.Element {
 		el := ui.Box().Label(label).Tooltip(label).
-			Style(s.Width(30), s.Height(30), s.Radius(7), s.NoShrink(true), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.Hover)),
+			Style(s.Width(30), s.Height(30), s.Radius(rSM), s.NoShrink(true), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.Hover)),
 				s.Background(func() s.Color {
 					if on != nil && on() {
 						return tok.AccentBg
@@ -516,7 +516,7 @@ func (an *annotator) renderToolbar(tok PaletteTokens) {
 			sep()
 			for i, label := range []string{"细", "中", "粗"} {
 				el := ui.Box().Label(label).Tooltip("粗细："+label).
-					Style(s.Width(26), s.Height(26), s.Radius(6), s.NoShrink(true), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.Hover))).
+					Style(s.Width(26), s.Height(26), s.Radius(rSM), s.NoShrink(true), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.Hover))).
 					Draw(func(p *ui.Painter, r ui.Rect) {
 						d := float32(4 + i*3)
 						c := tok.Muted

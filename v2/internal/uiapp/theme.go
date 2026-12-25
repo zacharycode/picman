@@ -259,7 +259,7 @@ func RenderSymbol(name string, size float32, col s.Color, fallback string) {
 }
 
 func (a *AppState) IconBtn(name, fallback, label string, active func() bool, fn func()) ui.Element {
-	return ui.Box().Label(label).Tooltip(label).Style(s.Width(25), s.Height(25), s.NoShrink(true), s.Cursor(s.CursorPointer), s.Radius(4),
+	return ui.Box().Label(label).Tooltip(label).Style(s.Width(25), s.Height(25), s.NoShrink(true), s.Cursor(s.CursorPointer), s.Radius(rXS),
 		s.Background(func() s.Color {
 			if active != nil && active() {
 				return a.tokens().HoverStrong
@@ -273,7 +273,7 @@ func (a *AppState) IconBtn(name, fallback, label string, active func() bool, fn 
 		if icon := icons[name]; icon != nil {
 			p.Icon(icon, ui.Rect{X: r.X + (r.W-14)/2, Y: r.Y + (r.H-14)/2, W: 14, H: 14}, c)
 		} else {
-			p.Text(p.ShapeText(fallback, s.Of(s.FontSize(12)), r.W), r.X+4, r.Y+5, c)
+			p.Text(p.ShapeText(fallback, s.Of(s.FontSize(fsBody)), r.W), r.X+4, r.Y+5, c)
 		}
 	})
 }

@@ -52,13 +52,13 @@ func (a *AppState) renderInspector() {
 						}),
 						s.Align(s.Center),
 					).Children(func() {
-						ui.Box().Style(s.Width(58), s.Height(58), s.Align(s.Center), s.Justify(s.Center), s.BorderWidth(1), s.BorderColor(tok.BorderHi), s.Background(tok.Surface2), s.Radius(8)).Children(func() {
+						ui.Box().Style(s.Width(58), s.Height(58), s.Align(s.Center), s.Justify(s.Center), s.BorderWidth(1), s.BorderColor(tok.BorderHi), s.Background(tok.Surface2), s.Radius(rMD)).Children(func() {
 							RenderSymbol("FileImage", 28, tok.Muted, "")
 						})
 						ui.Box().Style(s.Height(14))
-						ui.Text("未选择素材").Style(s.FontSize(13), s.FontWeight(s.Bold))
+						ui.Text("未选择素材").Style(s.FontSize(fsLabel), s.FontWeight(wSemibold))
 						ui.Box().Style(s.Height(5))
-						ui.Text("选择一张图片后查看文件信息。").Style(s.MaxWidth(160), s.TextAlign(s.Center), s.FontSize(12), s.TextColor(tok.Text2))
+						ui.Text("选择一张图片后查看文件信息。").Style(s.MaxWidth(160), s.TextAlign(s.Center), s.FontSize(fsBody), s.TextColor(tok.Text2))
 					})
 				})
 
@@ -89,7 +89,7 @@ func (a *AppState) renderSingleSelectInspector(showPreview bool) {
 			Style(
 				s.Width(s.Fill),
 				s.Height(func() s.Length { return s.Px(max(120, float32(a.inspectorWidth.Get())-28)) }),
-				s.Radius(8),
+				s.Radius(rMD),
 				s.Background(tok.Bg),
 				s.Cursor(s.CursorPointer),
 			).
@@ -143,12 +143,12 @@ func (a *AppState) renderSingleSelectInspector(showPreview bool) {
 		}
 		ui.Column().Style(s.Width(s.Fill), s.Padding(0, 10), s.Gap(5)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-				ui.Text("主色调").Style(s.FontSize(10.5), s.TextColor(tok.Muted))
+				ui.Text("主色调").Style(s.FontSize(fsBadge), s.TextColor(tok.Muted))
 				ui.Spacer()
 				first := r.Palette[0]
 				ui.Text("搜同色").
 					Tooltip("按第一主色筛选全库相似素材").
-					Style(s.FontSize(10.5), s.TextColor(tok.Accent), s.Cursor(s.CursorPointer), s.Padding(1, 4), s.Radius(3), s.Hover(s.Background(tok.AccentBg)), hoverFade).
+					Style(s.FontSize(fsBadge), s.TextColor(tok.Accent), s.Cursor(s.CursorPointer), s.Padding(1, 4), s.Radius(rXS), s.Hover(s.Background(tok.AccentBg)), hoverFade).
 					OnClick(func() { a.FilterByColorSwatch(first) })
 			})
 			ui.Row().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
@@ -162,7 +162,7 @@ func (a *AppState) renderSingleSelectInspector(showPreview bool) {
 						Style(
 							s.Grow(1),
 							s.Height(18),
-							s.Radius(5),
+							s.Radius(rSM),
 							s.Background(col),
 							s.BorderWidth(0.75),
 							s.BorderColor(s.RGBA(0, 0, 0, 0.14)),
@@ -179,7 +179,7 @@ func (a *AppState) renderSingleSelectInspector(showPreview bool) {
 	})
 
 	// 2. Title, Favorite button, Relative path & Quick Actions
-	ui.Column().Style(s.Width(s.Fill), s.Padding(10, 8, 10, 8), s.Gap(6), s.Radius(5), s.Background(tok.Bg)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Padding(10, 8, 10, 8), s.Gap(6), s.Radius(rSM), s.Background(tok.Bg)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center)).Children(func() {
 			ui.Text(func() string {
 				_ = a.selectionRev.Get()
@@ -188,10 +188,10 @@ func (a *AppState) renderSingleSelectInspector(showPreview bool) {
 					return r.Name
 				}
 				return ""
-			}).TooltipTruncated().Style(s.FontSize(12.5), s.FontWeight(s.Weight(600)), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+			}).TooltipTruncated().Style(s.FontSize(fsBody), s.FontWeight(wSemibold), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
 
 			favBtn := ui.Box().Label("切换收藏").
-				Style(s.Width(24), s.Height(24), s.NoShrink(true), s.Radius(4), s.Align(s.Center), s.Justify(s.Center), s.Background(tok.Hover), s.Cursor(s.CursorPointer)).
+				Style(s.Width(24), s.Height(24), s.NoShrink(true), s.Radius(rXS), s.Align(s.Center), s.Justify(s.Center), s.Background(tok.Hover), s.Cursor(s.CursorPointer)).
 				OnClick(a.ToggleFavoriteSelected).
 				Draw(func(p *ui.Painter, box ui.Rect) {
 					_ = a.selectionRev.Get()
@@ -216,7 +216,7 @@ func (a *AppState) renderSingleSelectInspector(showPreview bool) {
 				return r.RelativePath
 			}
 			return ""
-		}).TooltipTruncated().Style(s.Width(s.Fill), s.FontSize(11), s.TextColor(tok.Text2), s.SingleLine(true))
+		}).TooltipTruncated().Style(s.Width(s.Fill), s.FontSize(fsMeta), s.TextColor(tok.Text2), s.SingleLine(true))
 
 		a.renderRatingStars(func() int {
 			_ = a.selectionRev.Get()
@@ -275,7 +275,7 @@ func (a *AppState) renderSingleSelectInspector(showPreview bool) {
 
 	section := func(title string, body func()) {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(9, 8), s.Gap(9)).Children(func() {
-			ui.Text(title).Style(s.FontSize(11.5), s.FontWeight(s.Weight(600)))
+			ui.Text(title).Style(s.FontSize(fsMeta), s.FontWeight(wSemibold))
 			body()
 		})
 	}
@@ -411,14 +411,14 @@ func (a *AppState) renderSingleSelectInspector(showPreview bool) {
 			r, _ := a.PrimaryAsset()
 			w := float32(a.inspectorWidth.Peek())
 			if r == nil || len(r.Tags) == 0 {
-				ui.Text("无标签").Style(s.FontSize(12), s.TextColor(tok.Muted))
+				ui.Text("无标签").Style(s.FontSize(fsBody), s.TextColor(tok.Muted))
 			} else {
 				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(6)).Children(func() {
 					for _, tag := range r.Tags {
 						tg := tag
-						ui.Row().Style(s.Height(24), s.Padding(0, 3, 0, 7), s.Gap(5), s.Align(s.Center), s.Background(tok.Hover), s.Radius(4)).Children(func() {
+						ui.Row().Style(s.Height(24), s.Padding(0, 3, 0, 7), s.Gap(5), s.Align(s.Center), s.Background(tok.Hover), s.Radius(rXS)).Children(func() {
 							RenderSymbol("tag", 11, tok.Text, "")
-							ui.Text(tg).Style(s.FontSize(12), s.MaxWidth(w-100), s.SingleLine(true), s.Cursor(s.CursorPointer)).OnClick(func() { a.activeTag.Set(tg) })
+							ui.Text(tg).Style(s.FontSize(fsBody), s.MaxWidth(w-100), s.SingleLine(true), s.Cursor(s.CursorPointer)).OnClick(func() { a.activeTag.Set(tg) })
 							a.IconBtn("X", "", "移除 "+tg, nil, func() { a.RemoveTagFromPrimary(tg) }).Style(s.Width(18), s.Height(18))
 						})
 					}
@@ -429,9 +429,9 @@ func (a *AppState) renderSingleSelectInspector(showPreview bool) {
 		add := func() { a.AddTagToSelected(a.tagDraft.Peek()); a.emojiOpen.Set(false) }
 		// The row is the box; the input inside draws nothing of its own (its
 		// default white fill and 28px minimum height would cover the border).
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Height(28), s.BorderWidth(1), s.BorderColor(tok.BorderHi), s.Radius(6),
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Height(28), s.BorderWidth(1), s.BorderColor(tok.BorderHi), s.Radius(rSM),
 			s.Background(tok.Bg), s.Overflow(s.Clip), s.FocusWithin(s.BorderColor(tok.Accent))).Children(func() {
-			ui.TextInput(a.tagDraft).Placeholder("输入标签").OnSubmit(add).Label("输入标签").Style(s.Width(0), s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.FontSize(12), s.BorderWidth(0), s.Background(s.Transparent), s.Height(26), s.Radius(0))
+			ui.TextInput(a.tagDraft).Placeholder("输入标签").OnSubmit(add).Label("输入标签").Style(s.Width(0), s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.FontSize(fsBody), s.BorderWidth(0), s.Background(s.Transparent), s.Height(26), s.Radius(0))
 			a.IconBtn("Smile", "", "选择表情", func() bool { return a.emojiOpen.Get() }, func() { a.emojiOpen.Set(!a.emojiOpen.Peek()) })
 			a.IconBtn("Plus", "", "添加标签", nil, add)
 		})
@@ -476,7 +476,7 @@ func (a *AppState) renderSingleSelectInspector(showPreview bool) {
 					}
 					count++
 					tg := tag
-					ui.Text(tg).Style(s.Height(22), s.Padding(2, 9), s.MaxWidth(w-43), s.SingleLine(true), s.Radius(4), s.BorderWidth(1), s.BorderColor(tok.BorderHi), s.FontSize(12.5), s.TextColor(tok.Text2), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.Hover))).OnClick(func() { a.AddTagToSelected(tg) })
+					ui.Text(tg).Style(s.Height(22), s.Padding(2, 9), s.MaxWidth(w-43), s.SingleLine(true), s.Radius(rXS), s.BorderWidth(1), s.BorderColor(tok.BorderHi), s.FontSize(fsBody), s.TextColor(tok.Text2), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.Hover))).OnClick(func() { a.AddTagToSelected(tg) })
 				}
 			})
 		})
@@ -488,7 +488,7 @@ func (a *AppState) renderSingleSelectInspector(showPreview bool) {
 			if r, _ := a.PrimaryAsset(); r != nil && a.noteAssetID == r.ID {
 				a.CommitNotePrimary()
 			}
-		}).Style(s.Width(s.Fill), s.Height(72), s.FontSize(12))
+		}).Style(s.Width(s.Fill), s.Height(72), s.FontSize(fsBody))
 	})
 }
 
@@ -496,11 +496,11 @@ func (a *AppState) renderMultiSelectInspector() {
 	tok := a.tokens()
 	ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
 		// Compact Sooty multi-select header + total size
-		ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(4), s.Radius(8), s.Background(tok.Surface2), s.BorderWidth(1), s.BorderColor(tok.Border)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(4), s.Radius(rMD), s.Background(tok.Surface2), s.BorderWidth(1), s.BorderColor(tok.Border)).Children(func() {
 			ui.Text(func() string {
 				_ = a.selectionRev.Get()
 				return fmt.Sprintf("已选择 %d 个素材", len(a.selectedSet))
-			}).Style(s.FontSize(13.5), s.FontWeight(s.Weight(600)), s.TextColor(tok.TextStrong))
+			}).Style(s.FontSize(fsLabel), s.FontWeight(wSemibold), s.TextColor(tok.TextStrong))
 			ui.Text(func() string {
 				_ = a.selectionRev.Get()
 				_ = a.libraryRev.Get()
@@ -512,7 +512,7 @@ func (a *AppState) renderMultiSelectInspector() {
 					totalKB += a.catalog.Assets[idx].SizeKB
 				}
 				return "合计体积 " + FormatKB(totalKB)
-			}).Style(s.FontSize(11.5), s.TextColor(tok.Muted))
+			}).Style(s.FontSize(fsMeta), s.TextColor(tok.Muted))
 		})
 
 		// Quick batch action 2-column grid
@@ -534,7 +534,7 @@ func (a *AppState) renderMultiSelectInspector() {
 				a.action("移入回收站", "trash", a.TrashSelected).Style(s.Width(0), s.Grow(1))
 			})
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-				ui.Text("评分").Style(s.FontSize(11.5), s.TextColor(tok.Text2), s.Grow(1))
+				ui.Text("评分").Style(s.FontSize(fsMeta), s.TextColor(tok.Text2), s.Grow(1))
 				a.renderRatingStars(func() int {
 					_ = a.selectionRev.Get()
 					_ = a.libraryRev.Get()
@@ -556,7 +556,7 @@ func (a *AppState) renderMultiSelectInspector() {
 
 		// Sooty-style Batch Tag Editor (common tags + partial tags click-to-apply-all + batch add)
 		ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Padding(12, 0, 0, 0), s.BorderWidth(1, 0, 0, 0), s.BorderColor(tok.Border)).Children(func() {
-			ui.Text("批量标签").Style(s.FontSize(11.5), s.FontWeight(s.Weight(600)), s.TextColor(tok.TextStrong))
+			ui.Text("批量标签").Style(s.FontSize(fsMeta), s.FontWeight(wSemibold), s.TextColor(tok.TextStrong))
 
 			ui.Dynamic(func() {
 				_ = a.selectionRev.Get()
@@ -598,9 +598,9 @@ func (a *AppState) renderMultiSelectInspector() {
 							}
 							ui.Row().
 								Tooltip(tip).
-								Style(s.Height(23), s.Padding(0, 6, 0, 7), s.Gap(4), s.Align(s.Center), s.Radius(5), s.Background(bg), s.BorderWidth(1), s.BorderColor(bCol)).
+								Style(s.Height(23), s.Padding(0, 6, 0, 7), s.Gap(4), s.Align(s.Center), s.Radius(rSM), s.Background(bg), s.BorderWidth(1), s.BorderColor(bCol)).
 								Children(func() {
-									lblEl := ui.Text(label).Style(s.FontSize(11.5), s.TextColor(func() s.Color {
+									lblEl := ui.Text(label).Style(s.FontSize(fsMeta), s.TextColor(func() s.Color {
 										if isAll {
 											return tok.Text
 										}
@@ -625,10 +625,10 @@ func (a *AppState) renderMultiSelectInspector() {
 						Placeholder("批量添加标签，回车确认").
 						OnSubmit(func() { a.AddTagToSelected(a.tagDraft.Peek()) }).
 						Label("批量输入标签").
-						Style(s.Width(0), s.Grow(1), s.Height(28), s.FontSize(12))
+						Style(s.Width(0), s.Grow(1), s.Height(28), s.FontSize(fsBody))
 					a.IconBtn("Plus", "+", "批量添加标签", nil, func() {
 						a.AddTagToSelected(a.tagDraft.Peek())
-					}).Style(s.Width(28), s.Height(28), s.Radius(6), s.BorderWidth(1), s.BorderColor(tok.BorderHi))
+					}).Style(s.Width(28), s.Height(28), s.Radius(rSM), s.BorderWidth(1), s.BorderColor(tok.BorderHi))
 				})
 
 				// Quick tag suggestions not yet on all selected assets
@@ -644,7 +644,7 @@ func (a *AppState) renderMultiSelectInspector() {
 						sug++
 						tg := tag
 						ui.Text(tg).
-							Style(s.Height(22), s.Padding(2, 8), s.Radius(4), s.BorderWidth(1), s.BorderColor(tok.BorderHi), s.FontSize(11.5), s.TextColor(tok.Text2), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.Hover)), hoverFade).
+							Style(s.Height(22), s.Padding(2, 8), s.Radius(rXS), s.BorderWidth(1), s.BorderColor(tok.BorderHi), s.FontSize(fsMeta), s.TextColor(tok.Text2), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.Hover)), hoverFade).
 							OnClick(func() { a.AddTagToSelected(tg) })
 					}
 				})
@@ -656,9 +656,9 @@ func (a *AppState) renderMultiSelectInspector() {
 func (a *AppState) metaRowReactive(k string, v func() string) {
 	tok := a.tokens()
 	ui.Row().Style(s.Width(s.Fill), s.Height(16), s.Align(s.Center), s.Gap(3)).Children(func() {
-		ui.Text(k).Style(s.FontSize(12), s.TextColor(tok.Text2), s.NoShrink(true))
+		ui.Text(k).Style(s.FontSize(fsBody), s.TextColor(tok.Text2), s.NoShrink(true))
 		ui.Spacer()
-		ui.Text(v).TooltipTruncated().Style(s.SingleLine(true), s.MinWidth(0), s.FontSize(11.5), s.TextColor(tok.Text))
+		ui.Text(v).TooltipTruncated().Style(s.SingleLine(true), s.MinWidth(0), s.FontSize(fsMeta), s.TextColor(tok.Text))
 	})
 }
 

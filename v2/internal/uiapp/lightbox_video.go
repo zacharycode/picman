@@ -161,7 +161,7 @@ func (l *LightboxState) renderVideoBar(p *ui.VideoPlayer) {
 		Style(s.Width(s.Fill), s.Height(videoBarH), s.NoShrink(true), s.Padding(0, 4), s.Gap(8), s.Align(s.Center)).
 		Children(func() {
 			btn := ui.Box().Label("播放或暂停").Tooltip("播放或暂停（空格）").
-				Style(s.Width(28), s.Height(28), s.NoShrink(true), s.Radius(4), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.Hover))).
+				Style(s.Width(28), s.Height(28), s.NoShrink(true), s.Radius(rXS), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.Hover))).
 				Draw(func(pt *ui.Painter, r ui.Rect) {
 					ic := icons["Play"]
 					if lbVid.playing.Peek() {
@@ -179,7 +179,7 @@ func (l *LightboxState) renderVideoBar(p *ui.VideoPlayer) {
 					if dur > 0 {
 						label += " / " + formatDuration(dur)
 					}
-					lay := pt.ShapeText(label, s.Of(s.FontSize(11.5), s.FontFeatures("tnum")), 160)
+					lay := pt.ShapeText(label, s.Of(s.FontSize(fsMeta), s.FontFeatures("tnum")), 160)
 					lw := max(lay.Width, 78)
 					pt.Text(lay, r.X, r.Y+r.H/2-8, fg)
 					tr := ui.Rect{X: r.X + lw + 12, Y: r.Y + r.H/2 - 2, W: max(0, r.W-lw-12), H: 4}
@@ -215,7 +215,7 @@ func (l *LightboxState) renderVideoBar(p *ui.VideoPlayer) {
 					}
 				})
 			mute := ui.Box().Label("静音").Tooltip("静音").
-				Style(s.Width(28), s.Height(28), s.NoShrink(true), s.Radius(4), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.Hover))).
+				Style(s.Width(28), s.Height(28), s.NoShrink(true), s.Radius(rXS), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.Hover))).
 				Draw(func(pt *ui.Painter, r ui.Rect) {
 					ic := iconVolume
 					if lbVid.muted.Peek() {

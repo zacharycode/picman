@@ -453,24 +453,24 @@ func (a *AppState) renderCompressModal() {
 	tok := a.tokens()
 	_ = cs.rev.Get()
 	a.modalCard(440, func() {
-		ui.Text("压缩图片").Style(s.FontSize(14), s.FontWeight(s.Bold))
+		ui.Text("压缩图片").Style(s.FontSize(fsTitle), s.FontWeight(wSemibold))
 		summary := fmt.Sprintf("%s · %d 张 JPG/PNG，共 %s", cs.scope, len(cs.targets), FormatBytes(cs.totalBytes))
 		if cs.ineligible > 0 {
 			summary += fmt.Sprintf("（另有 %d 项为其他格式，不处理）", cs.ineligible)
 		}
 		hint(summary)
 		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-			ui.Text("画质").Style(s.FontSize(11.5), s.TextColor(tok.Text2))
+			ui.Text("画质").Style(s.FontSize(fsMeta), s.TextColor(tok.Text2))
 			ui.Segmented(cs.mode, compressModeNames...).FillEqually().Label("画质")
-			ui.Text(func() string { return compressModeHints[cs.mode.Get()] }).Style(s.FontSize(11), s.TextColor(tok.Muted))
+			ui.Text(func() string { return compressModeHints[cs.mode.Get()] }).Style(s.FontSize(fsMeta), s.TextColor(tok.Muted))
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-			ui.Checkbox(cs.resize, "限制最长边").Style(s.Grow(1), s.FontSize(12)).Disabled(func() bool { return cs.mode.Get() == 0 })
+			ui.Checkbox(cs.resize, "限制最长边").Style(s.Grow(1), s.FontSize(fsBody)).Disabled(func() bool { return cs.mode.Get() == 0 })
 			ui.NumberInput(cs.maxEdge, 512, 16000, 1).Style(s.Width(110)).Disabled(func() bool { return !cs.resize.Get() || cs.mode.Get() == 0 })
-			ui.Text("px").Style(s.FontSize(11), s.TextColor(tok.Muted))
+			ui.Text("px").Style(s.FontSize(fsMeta), s.TextColor(tok.Muted))
 		})
-		ui.Checkbox(cs.stripGPS, "移除照片中的位置信息（GPS）").Style(s.FontSize(12))
-		ui.Text(cs.estimate).Style(s.Width(s.Fill), s.Padding(8, 10), s.FontSize(12), s.Radius(5), s.Background(tok.Hover), s.TextColor(tok.Text2))
+		ui.Checkbox(cs.stripGPS, "移除照片中的位置信息（GPS）").Style(s.FontSize(fsBody))
+		ui.Text(cs.estimate).Style(s.Width(s.Fill), s.Padding(8, 10), s.FontSize(fsBody), s.Radius(rSM), s.Background(tok.Hover), s.TextColor(tok.Text2))
 		hint("压缩为 JPEG XL / WebP 格式，标签、评分、备注和拍摄信息都会保留。原图移入 Picman 回收站，可随时撤销。")
 		line(func() {
 			ui.Spacer()
@@ -484,23 +484,23 @@ func (a *AppState) renderCompressReport() {
 	cs := a.compress
 	tok := a.tokens()
 	a.modalCard(460, func() {
-		ui.Text("压缩完成").Style(s.FontSize(14), s.FontWeight(s.Bold))
+		ui.Text("压缩完成").Style(s.FontSize(fsTitle), s.FontWeight(wSemibold))
 		if cs.done > 0 {
 			pct := 100 * float64(cs.oldBytes-cs.newBytes) / float64(max(1, cs.oldBytes))
-			ui.Text(fmt.Sprintf("已压缩 %d 张：%s → %s，节省 %s（%.0f%%）", cs.done, FormatBytes(cs.oldBytes), FormatBytes(cs.newBytes), FormatBytes(cs.oldBytes-cs.newBytes), pct)).Style(s.FontSize(12.5))
+			ui.Text(fmt.Sprintf("已压缩 %d 张：%s → %s，节省 %s（%.0f%%）", cs.done, FormatBytes(cs.oldBytes), FormatBytes(cs.newBytes), FormatBytes(cs.oldBytes-cs.newBytes), pct)).Style(s.FontSize(fsBody))
 		} else {
-			ui.Text("没有图片需要压缩。").Style(s.FontSize(12.5))
+			ui.Text("没有图片需要压缩。").Style(s.FontSize(fsBody))
 		}
 		ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(200)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
 				for _, k := range cs.skips {
-					ui.Text(fmt.Sprintf("跳过 %d 张：%s", k.count, k.reason)).Style(s.FontSize(11.5), s.TextColor(tok.Text2))
+					ui.Text(fmt.Sprintf("跳过 %d 张：%s", k.count, k.reason)).Style(s.FontSize(fsMeta), s.TextColor(tok.Text2))
 				}
 				if cs.cancelled > 0 {
-					ui.Text(fmt.Sprintf("取消 %d 张（原图未改动）", cs.cancelled)).Style(s.FontSize(11.5), s.TextColor(tok.Text2))
+					ui.Text(fmt.Sprintf("取消 %d 张（原图未改动）", cs.cancelled)).Style(s.FontSize(fsMeta), s.TextColor(tok.Text2))
 				}
 				for _, f := range cs.failures {
-					ui.Text(f.Name+"："+f.Reason).Style(s.FontSize(11.5), s.TextColor(tok.Danger))
+					ui.Text(f.Name+"："+f.Reason).Style(s.FontSize(fsMeta), s.TextColor(tok.Danger))
 				}
 			})
 		})

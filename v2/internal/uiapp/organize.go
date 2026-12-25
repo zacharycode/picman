@@ -75,7 +75,7 @@ func (a *AppState) renderRatingStars(value func() int, set func(int), size float
 					}
 					return fmt.Sprintf("至少 %d 星", n)
 				}()).
-				Style(s.Width(size+4), s.Height(size+4), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Radius(3), s.Hover(s.Background(a.tokens().Hover)), hoverFade).
+				Style(s.Width(size+4), s.Height(size+4), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Radius(rXS), s.Hover(s.Background(a.tokens().Hover)), hoverFade).
 				OnClick(func() { set(n) }).
 				Children(func() {
 					ui.Text(func() string {
@@ -316,7 +316,7 @@ func (a *AppState) renderSmartFolders(tok PaletteTokens) {
 	if len(a.smartFolders) == 0 {
 		return
 	}
-	ui.Text("智能文件夹").Style(s.FontSize(11), s.FontWeight(s.Weight(600)), s.TextColor(tok.Muted), s.Padding(8, 8, 3, 8))
+	ui.Text("智能文件夹").Style(s.FontSize(fsMeta), s.FontWeight(wSemibold), s.TextColor(tok.Muted), s.Padding(8, 8, 3, 8))
 	for _, sf := range a.smartFolders {
 		sf := sf
 		isSel := ui.NewMemo(func() bool {
@@ -345,7 +345,7 @@ func (a *AppState) sidebarNavRow(label, icon string, count int, isSel *ui.Memo[b
 		Label(label).
 		Tooltip(label).
 		Style(
-			s.Width(s.Fill), s.Height(28), s.Padding(0, 8), s.Radius(6), s.Align(s.Center), s.Gap(8),
+			s.Width(s.Fill), s.Height(28), s.Padding(0, 8), s.Radius(rSM), s.Align(s.Center), s.Gap(8),
 			s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.Hover)), hoverFade,
 		).
 		Style(s.Background(func() s.Color {
@@ -369,11 +369,11 @@ func (a *AppState) sidebarNavRow(label, icon string, count int, isSel *ui.Memo[b
 			}
 		})
 		ui.Effect(func() { _ = isSel.Get(); ic.Repaint() })
-		ui.Text(label).Style(s.FontSize(12.5), s.FontWeight(func() s.Weight {
+		ui.Text(label).Style(s.FontSize(fsBody), s.FontWeight(func() s.Weight {
 			if isSel.Get() {
-				return s.Weight(500)
+				return wMedium
 			}
-			return s.Weight(400)
+			return wRegular
 		}), s.TextColor(func() s.Color {
 			if isSel.Get() {
 				return tok.TextStrong
@@ -381,7 +381,7 @@ func (a *AppState) sidebarNavRow(label, icon string, count int, isSel *ui.Memo[b
 			return tok.Text2
 		}), s.Grow(1), s.SingleLine(true))
 		if count > 0 {
-			ui.Text(fmt.Sprintf("%d", count)).Style(s.FontSize(11), s.TextColor(tok.Muted))
+			ui.Text(fmt.Sprintf("%d", count)).Style(s.FontSize(fsMeta), s.TextColor(tok.Muted))
 		}
 	})
 }
@@ -392,7 +392,7 @@ func (a *AppState) renderSmartFolderModal() {
 		if a.smartEditID != "" {
 			title = "重命名智能文件夹"
 		}
-		ui.Text(title).Style(s.FontSize(14), s.FontWeight(s.Bold))
+		ui.Text(title).Style(s.FontSize(fsTitle), s.FontWeight(wSemibold))
 		if a.smartEditID == "" {
 			hint("保存当前的搜索、标签、类型、评分和颜色筛选。智能文件夹保存在资源库中，随资源库一起同步。")
 		}

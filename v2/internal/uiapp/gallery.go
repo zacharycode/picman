@@ -924,13 +924,13 @@ func (g *GalleryState) Draw(p *ui.Painter, r ui.Rect) {
 	assets := g.app.catalog.Assets
 
 	const radius float32 = 4
-	nameStyle := s.Of(s.FontSize(12), s.TextColor(tok.Text))
-	dimStyle := s.Of(s.FontSize(10.5), s.TextColor(tok.Muted))
+	nameStyle := s.Of(s.FontSize(fsBody), s.TextColor(tok.Text))
+	dimStyle := s.Of(s.FontSize(fsBadge), s.TextColor(tok.Muted))
 	badgeColor := s.Hex("#232327")
 	if dark {
 		badgeColor = s.Hex("#d8d8d8")
 	}
-	badgeStyle := s.Of(s.FontSize(10), s.FontWeight(s.Weight(500)), s.TextColor(badgeColor))
+	badgeStyle := s.Of(s.FontSize(fsBadge), s.FontWeight(wMedium), s.TextColor(badgeColor))
 
 	var textH float32
 	if showCaptions {
@@ -1369,13 +1369,13 @@ func (g *GalleryState) Render() {
 			Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(10), s.Padding(40)).
 			Children(func() {
 				RenderSymbol("FolderOpen", 44, g.app.tokens().Muted, "")
-				ui.Text("这里还没有素材").Style(s.FontSize(15), s.FontWeight(s.Bold))
+				ui.Text("这里还没有素材").Style(s.FontSize(fsTitle), s.FontWeight(wSemibold))
 				ui.Text("打开包含 PNG、JPG、HEIC、WEBP、SVG、GIF、AVIF 或 PDF 的文件夹。").
-					Style(s.FontSize(12.5), s.TextColor(s.Palette.TextMuted))
+					Style(s.FontSize(fsBody), s.TextColor(s.Palette.TextMuted))
 				ui.Box().Style(s.Height(4))
-				ui.Row().Label("打开图片文件夹").Style(s.Background(g.app.tokens().Accent), s.Height(30), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Gap(6), s.Radius(6), s.Padding(0, 14)).OnClick(g.app.PickAndOpenLibrary).Children(func() {
+				ui.Row().Label("打开图片文件夹").Style(s.Background(g.app.tokens().Accent), s.Height(30), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Gap(6), s.Radius(rSM), s.Padding(0, 14)).OnClick(g.app.PickAndOpenLibrary).Children(func() {
 					RenderSymbol("FolderOpen", 14, s.Hex("#ffffff"), "")
-					ui.Text("打开图片文件夹").Style(s.FontSize(12), s.TextColor(s.Hex("#ffffff")))
+					ui.Text("打开图片文件夹").Style(s.FontSize(fsBody), s.TextColor(s.Hex("#ffffff")))
 				})
 			})
 	})

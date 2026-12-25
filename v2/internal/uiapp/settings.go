@@ -19,19 +19,19 @@ func line(fn func()) {
 }
 
 func hint(msg string) {
-	ui.Text(msg).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.Width(s.Fill))
+	ui.Text(msg).Style(s.FontSize(fsMeta), s.TextColor(s.Palette.TextMuted), s.Width(s.Fill))
 }
 
 func (a *AppState) settingsGroup(title string, body func()) {
 	tok := a.tokens()
 	// As the info panel: a white card on the panel's grey, titled like
 	// its sections.
-	ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-		ui.Text(title).Style(s.FontSize(12), s.FontWeight(s.Weight(600)), s.TextColor(tok.TextStrong), s.Padding(0, 4))
+	ui.Column().Style(s.Width(s.Fill), s.Gap(sp2)).Children(func() {
+		ui.Text(title).Style(s.FontSize(fsBody), s.FontWeight(wSemibold), s.TextColor(tok.TextStrong), s.Padding(0, sp1))
 		ui.Column().
 			Style(
 				s.Width(s.Fill),
-				s.Radius(10),
+				s.Radius(rLG),
 				s.Background(tok.Bg),
 				s.BorderWidth(1),
 				s.BorderColor(tok.Border),
@@ -50,18 +50,18 @@ func (a *AppState) settingsRow(title, subtitle string, divider bool, control fun
 	ui.Row().
 		Style(
 			s.Width(s.Fill),
-			s.MinHeight(46),
-			s.Padding(10, 16),
+			s.MinHeight(hRow+2),
+			s.Padding(sp3-2, sp4),
 			s.Align(s.Center),
-			s.Gap(12),
+			s.Gap(sp3),
 			s.BorderWidth(0, 0, bw, 0),
 			s.BorderColor(tok.Border),
 		).
 		Children(func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-				ui.Text(title).Style(s.FontSize(13), s.TextColor(tok.TextStrong), s.SingleLine(true))
+				ui.Text(title).Style(s.FontSize(fsLabel), s.TextColor(tok.TextStrong), s.SingleLine(true))
 				if subtitle != "" {
-					ui.Text(subtitle).Style(s.FontSize(11.5), s.TextColor(tok.Muted), s.Width(s.Fill))
+					ui.Text(subtitle).Style(s.FontSize(fsMeta), s.TextColor(tok.Muted), s.Width(s.Fill))
 				}
 			})
 			if control != nil {
@@ -86,7 +86,7 @@ func (a *AppState) renderSettingsDrawer() {
 				}),
 				s.MaxWidth(func() s.Length { return s.Px(a.ctx.Size().Get().Width - 24) }),
 				s.MaxHeight(func() s.Length { return s.Px(a.ctx.Size().Get().Height - 24) }),
-				s.Radius(12),
+				s.Radius(rXL),
 				s.Background(tok.Sidebar),
 				s.BorderWidth(1),
 				s.BorderColor(tok.BorderHi),
@@ -108,22 +108,24 @@ func (a *AppState) renderSettingsDrawer() {
 						s.NoShrink(true),
 						s.BorderWidth(0, 1, 0, 0),
 						s.BorderColor(tok.Border),
-						s.Padding(16, 8, 14, 8),
+						s.Padding(sp4, sp2+2, sp3+2, sp2+2),
 						s.Gap(2),
 					).
 					Children(func() {
-						ui.Text("偏好设置").Style(s.FontSize(15), s.FontWeight(s.Weight(600)), s.TextColor(tok.TextStrong), s.Padding(2, 8, 12, 8))
+						ui.Text("偏好设置").Style(s.FontSize(fsTitle), s.FontWeight(wSemibold), s.TextColor(tok.TextStrong), s.Padding(2, sp2, sp3, sp2))
 
-						navItem := func(id, icon, label string) {
+						// Each pane an icon on a tile of its color, as in
+						// macOS System Settings.
+						navItem := func(id, icon string, tint s.Color, label string) {
 							isActive := func() bool { return a.settingsTab.Get() == id }
 							ui.Row().
 								Label("设置-"+label).
 								Style(
 									s.Width(s.Fill),
-									s.Height(30),
-									s.Padding(0, 8),
-									s.Gap(8),
-									s.Radius(6),
+									s.Height(32),
+									s.Padding(0, 6),
+									s.Gap(sp2+1),
+									s.Radius(rSM+1),
 									s.Align(s.Center),
 									s.Cursor(s.CursorPointer),
 									s.Hover(s.Background(tok.Hover)),
@@ -137,19 +139,16 @@ func (a *AppState) renderSettingsDrawer() {
 								})).
 								OnClick(func() { a.settingsTab.Set(id) }).
 								Children(func() {
-									ic := ui.Box().Style(s.Width(15), s.Height(15), s.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
-										col := tok.Text2
-										if isActive() {
-											col = tok.TextStrong
-										}
-										p.Icon(icons[icon], r, col)
+									ui.Box().Style(s.Width(22), s.Height(22), s.NoShrink(true), s.Radius(rXS+2), s.Background(tint), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+										ui.Box().Style(s.Width(13), s.Height(13)).Draw(func(p *ui.Painter, r ui.Rect) {
+											p.Icon(icons[icon], r, s.Hex("#FFFFFF"))
+										})
 									})
-									ui.Effect(func() { _ = a.settingsTab.Get(); ic.Repaint() })
-									ui.Text(label).Style(s.FontSize(13), s.FontWeight(func() s.Weight {
+									ui.Text(label).Style(s.FontSize(fsLabel), s.FontWeight(func() s.Weight {
 										if isActive() {
-											return s.Weight(500)
+											return wMedium
 										}
-										return s.Weight(400)
+										return wRegular
 									}), s.TextColor(func() s.Color {
 										if isActive() {
 											return tok.TextStrong
@@ -159,15 +158,15 @@ func (a *AppState) renderSettingsDrawer() {
 								})
 						}
 
-						navItem("general", "slider.horizontal.3", "通用")
-						navItem("library", "Database", "资源库")
-						navItem("external", "FolderOpen", "外部文件夹")
-						navItem("record", "Video", "录屏")
-						navItem("extension", "Puzzle", "浏览器插件")
-						navItem("about", "ScanText", "识别与关于")
+						navItem("general", "slider.horizontal.3", tintGray, "通用")
+						navItem("library", "Database", tintBlue, "资源库")
+						navItem("external", "FolderOpen", tintCyan, "外部文件夹")
+						navItem("record", "Video", tintRed, "录屏")
+						navItem("extension", "Puzzle", tintPurple, "浏览器插件")
+						navItem("about", "ScanText", tintGreen, "识别与关于")
 
 						ui.Spacer()
-						ui.Text("Picman "+picman.Version).Style(s.FontSize(11), s.TextColor(tok.Muted), s.Padding(0, 8))
+						ui.Text("Picman "+picman.Version).Style(s.FontSize(fsMeta), s.TextColor(tok.Muted), s.Padding(0, sp2))
 					})
 
 				// ── Right Settings Pane ──
@@ -175,7 +174,7 @@ func (a *AppState) renderSettingsDrawer() {
 					ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 						// A readable column in the middle of the pane.
 						ui.Column().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-							ui.Column().Style(s.Width(s.Fill), s.MaxWidth(680), s.Padding(22, 32, 32, 32), s.Gap(22)).Children(func() {
+							ui.Column().Style(s.Width(s.Fill), s.MaxWidth(700), s.Padding(sp6, sp8, sp8, sp8), s.Gap(sp6)).Children(func() {
 								ui.Text(func() string {
 									switch a.settingsTab.Get() {
 									case "library":
@@ -191,7 +190,7 @@ func (a *AppState) renderSettingsDrawer() {
 									default:
 										return "通用"
 									}
-								}).Style(s.FontSize(20), s.FontWeight(s.Weight(600)), s.TextColor(tok.TextStrong), s.Padding(0, 4))
+								}).Style(s.FontSize(fsHeading), s.FontWeight(wSemibold), s.TextColor(tok.TextStrong), s.Padding(0, 4))
 								ui.Dynamic(func() {
 									switch a.settingsTab.Get() {
 									case "library":
@@ -230,7 +229,7 @@ func (a *AppState) renderSettingsGeneralTab() {
 					s.Padding(2),
 					s.Gap(2),
 					s.Align(s.Center),
-					s.Radius(7),
+					s.Radius(rSM),
 					s.Background(tok.Bg),
 					s.BorderWidth(1),
 					s.BorderColor(tok.Border),
@@ -273,14 +272,14 @@ func (a *AppState) renderSettingsGeneralTab() {
 				}).Style(s.Width(122), s.Height(28))
 				ui.Text("重置").
 					Label("恢复默认快捷键").
-					Style(s.FontSize(11.5), s.TextColor(tok.Text2), s.Padding(4, 6), s.Radius(5), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.HoverStrong)), hoverFade).
+					Style(s.FontSize(fsMeta), s.TextColor(tok.Text2), s.Padding(4, 6), s.Radius(rSM), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.HoverStrong)), hoverFade).
 					OnClick(func() { a.deleteKey.Set(ui.KeyShortcut{Mods: ui.Cmd, Key: ui.KeyBackspace}) })
 			})
 		})
 	})
 
 	ui.Text("快捷键：⌘K 命令面板 · ⌘F 搜索 · Space 预览 · ⌘\\ 侧边栏 · ⌘I 信息栏 · ⌘±/0 缩放").
-		Style(s.FontSize(11), s.TextColor(tok.Muted), s.Padding(0, 2))
+		Style(s.FontSize(fsMeta), s.TextColor(tok.Muted), s.Padding(0, 2))
 }
 
 func (a *AppState) renderSettingsExtensionTab() {
@@ -302,16 +301,16 @@ func (a *AppState) renderSettingsExtensionTab() {
 			}).Style(s.Height(28), s.Padding(0, 12))
 		})
 		ui.Column().Style(s.Width(s.Fill), s.Padding(12, 14), s.Gap(6)).Children(func() {
-			ui.Text("第一次安装").Style(s.FontSize(12.5), s.FontWeight(s.Weight(500)), s.TextColor(tok.TextStrong))
+			ui.Text("第一次安装").Style(s.FontSize(fsBody), s.FontWeight(wMedium), s.TextColor(tok.TextStrong))
 			for _, step := range []string{
 				"1. 在 Chrome 地址栏打开 chrome://extensions（Edge 为 edge://extensions），开启右上角「开发者模式」",
 				"2. 点「加载已解压的扩展程序」，在选择窗口按 ⌘⇧G，粘贴上面复制的路径，回车后点「选择」",
 			} {
-				ui.Text(step).Style(s.FontSize(11.5), s.TextColor(tok.Text2), s.Width(s.Fill))
+				ui.Text(step).Style(s.FontSize(fsMeta), s.TextColor(tok.Text2), s.Width(s.Fill))
 			}
-			ui.Text("以后更新").Style(s.FontSize(12.5), s.FontWeight(s.Weight(500)), s.TextColor(tok.TextStrong), s.Margin(6, 0, 0, 0))
+			ui.Text("以后更新").Style(s.FontSize(fsBody), s.FontWeight(wMedium), s.TextColor(tok.TextStrong), s.Margin(6, 0, 0, 0))
 			ui.Text("重新安装 Picman 并打开一次，再到 chrome://extensions 点 Picman 采集上的刷新按钮即可，不用重新加载").
-				Style(s.FontSize(11.5), s.TextColor(tok.Text2), s.Width(s.Fill))
+				Style(s.FontSize(fsMeta), s.TextColor(tok.Text2), s.Width(s.Fill))
 		})
 	})
 
@@ -341,7 +340,7 @@ func (a *AppState) renderSettingsExtensionTab() {
 	})
 
 	ui.Text("使用时请保持 Picman 打开，并在「通用」中启用图片采集。").
-		Style(s.FontSize(11), s.TextColor(tok.Muted), s.Padding(0, 2))
+		Style(s.FontSize(fsMeta), s.TextColor(tok.Muted), s.Padding(0, 2))
 }
 
 func (a *AppState) renderSettingsLibraryTab() {
@@ -363,8 +362,8 @@ func (a *AppState) renderSettingsLibraryTab() {
 			Style(s.Width(s.Fill), s.MinHeight(50), s.Padding(10, 14), s.Align(s.Center), s.Gap(12)).
 			Children(func() {
 				ui.Column().Style(s.Width(0), s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip), s.Gap(2)).Children(func() {
-					ui.Text(name).Tooltip(name).Style(s.Width(s.Fill), s.FontSize(12.5), s.FontWeight(s.Weight(600)), s.TextColor(tok.TextStrong), s.SingleLine(true))
-					ui.Text(displayRoot).Tooltip(root).Style(s.Width(s.Fill), s.FontSize(11), s.TextColor(tok.Muted), s.SingleLine(true))
+					ui.Text(name).Tooltip(name).Style(s.Width(s.Fill), s.FontSize(fsBody), s.FontWeight(wSemibold), s.TextColor(tok.TextStrong), s.SingleLine(true))
+					ui.Text(displayRoot).Tooltip(root).Style(s.Width(s.Fill), s.FontSize(fsMeta), s.TextColor(tok.Muted), s.SingleLine(true))
 				})
 				ui.Row().Style(s.Gap(6), s.NoShrink(true)).Children(func() {
 					if a.catalog != nil {
@@ -382,7 +381,7 @@ func (a *AppState) renderSettingsLibraryTab() {
 			Style(s.Width(s.Fill), s.MinHeight(46), s.Padding(10, 16), s.Align(s.Center), s.Gap(12), s.BorderWidth(0, 0, 1, 0), s.BorderColor(tok.Border)).
 			Children(func() {
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-					ui.Text("缩略图").Style(s.FontSize(13), s.TextColor(tok.TextStrong))
+					ui.Text("缩略图").Style(s.FontSize(fsLabel), s.TextColor(tok.TextStrong))
 					ui.Text(func() string {
 						m := a.metrics.Get()
 						ready := fmt.Sprint(m.ready)
@@ -390,7 +389,7 @@ func (a *AppState) renderSettingsLibraryTab() {
 							ready = fmt.Sprintf("%d / %d", m.ready, m.ready+m.missing)
 						}
 						return "已就绪 " + ready + " · 缓存占用 " + FormatKB(m.disk)
-					}).Style(s.FontSize(11.5), s.TextColor(tok.Muted), s.Width(s.Fill))
+					}).Style(s.FontSize(fsMeta), s.TextColor(tok.Muted), s.Width(s.Fill))
 				})
 			})
 
@@ -398,7 +397,7 @@ func (a *AppState) renderSettingsLibraryTab() {
 		ui.Show(a.thumbRunning, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(10, 14), s.Gap(6), s.BorderWidth(0, 0, 1, 0), s.BorderColor(tok.Border)).Children(func() {
 				ui.ProgressBar(a.progress).Style(s.Width(s.Fill), s.Height(5))
-				ui.Text(a.thumbProgress).Style(s.FontSize(11), s.TextColor(tok.Text2))
+				ui.Text(a.thumbProgress).Style(s.FontSize(fsMeta), s.TextColor(tok.Text2))
 			})
 		})
 
@@ -409,9 +408,9 @@ func (a *AppState) renderSettingsLibraryTab() {
 			}
 			ui.Column().Style(s.Width(s.Fill), s.Padding(10, 14), s.Gap(6), s.BorderWidth(0, 0, 1, 0), s.BorderColor(tok.Border)).Children(func() {
 				line(func() {
-					ui.Text(fmt.Sprintf("%d 项缩略图生成失败", a.metrics.Get().failed)).Style(s.FontSize(11.5), s.TextColor(tok.Danger), s.FontWeight(s.Weight(500)))
+					ui.Text(fmt.Sprintf("%d 项缩略图生成失败", a.metrics.Get().failed)).Style(s.FontSize(fsMeta), s.TextColor(tok.Danger), s.FontWeight(wMedium))
 					ui.Spacer()
-					ui.Text("重试失败项").Style(s.FontSize(11.5), s.TextColor(tok.Accent), s.Cursor(s.CursorPointer)).OnClick(func() {
+					ui.Text("重试失败项").Style(s.FontSize(fsMeta), s.TextColor(tok.Accent), s.Cursor(s.CursorPointer)).OnClick(func() {
 						if !a.thumbRunning.Peek() {
 							a.generate(nil, true, true, false)
 						}
@@ -422,7 +421,7 @@ func (a *AppState) renderSettingsLibraryTab() {
 						for _, r := range a.catalog.Assets {
 							if msg, ok := a.failures[r.ID]; ok {
 								src := r.SourcePath
-								ui.Text(r.RelativePath+" · "+msg).Tooltip(msg).Style(s.Width(s.Fill), s.FontSize(11), s.TextColor(tok.Danger), s.Cursor(s.CursorPointer), s.SingleLine(true)).OnClick(func() { _ = darwin.RevealInFinder(src) })
+								ui.Text(r.RelativePath+" · "+msg).Tooltip(msg).Style(s.Width(s.Fill), s.FontSize(fsMeta), s.TextColor(tok.Danger), s.Cursor(s.CursorPointer), s.SingleLine(true)).OnClick(func() { _ = darwin.RevealInFinder(src) })
 							}
 						}
 					})
@@ -432,7 +431,7 @@ func (a *AppState) renderSettingsLibraryTab() {
 
 		// Concise maintenance actions
 		ui.Column().Style(s.Width(s.Fill), s.Padding(12, 16), s.Gap(10)).Children(func() {
-			ui.Text("缩略图为 JPEG（短边 720px，解码快），存放在资源库的 .picman 文件夹中，不设上限，每 1 万张约 1–1.5 GB，打开资源库时后台自动维护。").Style(s.FontSize(11), s.TextColor(tok.Muted), s.Width(s.Fill))
+			ui.Text("缩略图为 JPEG（短边 720px，解码快），存放在资源库的 .picman 文件夹中，不设上限，每 1 万张约 1–1.5 GB，打开资源库时后台自动维护。").Style(s.FontSize(fsMeta), s.TextColor(tok.Muted), s.Width(s.Fill))
 			ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 				ui.Show(a.thumbRunning, func() {
 					a.action("停止生成", "X", a.CancelThumbnailGeneration).Style(s.Width(0), s.Grow(1), s.Height(28))
@@ -459,9 +458,9 @@ func (a *AppState) renderSettingsAboutTab() {
 		// Show API Key & language neatly when configured/enabled as per-image fallback
 		ui.Show(func() bool { return a.cloudOCR.Get() || strings.TrimSpace(a.ocrKey.Get()) != "" }, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(10, 14, 12, 14), s.Gap(8)).Children(func() {
-				ui.TextInput(a.ocrKey).Password(true).Placeholder("输入 OCR.space API Key").Label("OCR.space API Key").Style(s.Width(s.Fill), s.Height(29), s.FontSize(12))
+				ui.TextInput(a.ocrKey).Password(true).Placeholder("输入 OCR.space API Key").Label("OCR.space API Key").Style(s.Width(s.Fill), s.Height(29), s.FontSize(fsBody))
 				line(func() {
-					ui.Text("在线识别语言").Style(s.FontSize(12), s.TextColor(tok.Text2))
+					ui.Text("在线识别语言").Style(s.FontSize(fsBody), s.TextColor(tok.Text2))
 					ui.Spacer()
 					ui.Select(a.ocrLanguage, []string{"简体中文", "繁体中文", "英文", "日文", "韩文"}).Style(s.Width(116), s.Height(28))
 				})
@@ -473,8 +472,8 @@ func (a *AppState) renderSettingsAboutTab() {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(12, 14), s.Gap(10)).Children(func() {
 			ui.Row().Style(s.Align(s.Center)).Children(func() {
 				ui.Column().Style(s.Grow(1), s.Gap(2)).Children(func() {
-					ui.Text("Picman "+picman.BuildLabel()+" · Apple Silicon").Tooltip("版本 "+picman.Version+"，构建 "+picman.Build+"，提交 "+picman.Commit).Style(s.FontSize(12.5), s.FontWeight(s.Weight(600)), s.TextColor(tok.TextStrong))
-					ui.Text(a.updateMessage).Style(s.FontSize(11), s.TextColor(tok.Muted), s.Width(s.Fill))
+					ui.Text("Picman "+picman.BuildLabel()+" · Apple Silicon").Tooltip("版本 "+picman.Version+"，构建 "+picman.Build+"，提交 "+picman.Commit).Style(s.FontSize(fsBody), s.FontWeight(wSemibold), s.TextColor(tok.TextStrong))
+					ui.Text(a.updateMessage).Style(s.FontSize(fsMeta), s.TextColor(tok.Muted), s.Width(s.Fill))
 				})
 			})
 			ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
@@ -503,20 +502,20 @@ func (a *AppState) folderChecks(height float32) {
 		ui.Text(func() string {
 			_ = a.folderRev.Get()
 			return fmt.Sprintf("已选 %d 个文件夹", len(a.checkedFolders))
-		}).Style(s.FontSize(12))
+		}).Style(s.FontSize(fsBody))
 		ui.Spacer()
 		for _, option := range []string{"全选", "全不选"} {
-			ui.Text(option).Style(s.FontSize(11.5), s.TextColor(tok.Accent), s.Cursor(s.CursorPointer)).OnClick(func() { a.selectFolders(option == "全选") })
+			ui.Text(option).Style(s.FontSize(fsMeta), s.TextColor(tok.Accent), s.Cursor(s.CursorPointer)).OnClick(func() { a.selectFolders(option == "全选") })
 		}
 	})
-	ui.ScrollView().Style(s.Width(s.Fill), s.Height(height), s.BorderWidth(1), s.BorderColor(tok.BorderHi), s.Radius(5)).Children(func() {
+	ui.ScrollView().Style(s.Width(s.Fill), s.Height(height), s.BorderWidth(1), s.BorderColor(tok.BorderHi), s.Radius(rSM)).Children(func() {
 		ui.Column().Style(s.Width(s.Fill)).Children(func() {
 			for _, f := range a.catalog.Folders {
 				if f.Path == "/" {
 					continue
 				}
 				ui.Row().Label("选择文件夹 "+f.Path).Style(s.Height(28), s.Width(s.Fill), s.Padding(0, 8), s.Gap(7), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.Hover))).OnClick(func() { a.toggleFolder(f.Path) }).Children(func() {
-					check := ui.Box().Style(s.Width(14), s.Height(14), s.NoShrink(true), s.Radius(3), s.BorderWidth(1), s.BorderColor(tok.BorderHi)).Draw(func(p *ui.Painter, r ui.Rect) {
+					check := ui.Box().Style(s.Width(14), s.Height(14), s.NoShrink(true), s.Radius(rXS), s.BorderWidth(1), s.BorderColor(tok.BorderHi)).Draw(func(p *ui.Painter, r ui.Rect) {
 						_ = a.folderRev.Get()
 						if a.checkedFolders[f.Path] {
 							p.Fill(r, tok.Accent, 3)
@@ -524,8 +523,8 @@ func (a *AppState) folderChecks(height float32) {
 						}
 					})
 					ui.Effect(func() { _ = a.folderRev.Get(); check.Repaint() })
-					ui.Text(f.Path).Style(s.FontSize(12), s.Grow(1), s.SingleLine(true))
-					ui.Text(fmt.Sprint(f.Count)).Style(s.FontSize(11), s.TextColor(tok.Muted))
+					ui.Text(f.Path).Style(s.FontSize(fsBody), s.Grow(1), s.SingleLine(true))
+					ui.Text(fmt.Sprint(f.Count)).Style(s.FontSize(fsMeta), s.TextColor(tok.Muted))
 				})
 			}
 		})

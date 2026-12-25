@@ -284,7 +284,7 @@ func (a *AppState) destinationPanel(collect bool) {
 	tok := a.tokens()
 	a.modalCard(440, func() {
 		line(func() {
-			ui.Text(title).Style(s.FontSize(14), s.FontWeight(s.Weight(600)))
+			ui.Text(title).Style(s.FontSize(fsTitle), s.FontWeight(wSemibold))
 			ui.Spacer()
 			a.IconBtn("X", "", "关闭", nil, a.closeDialog)
 		})
@@ -302,16 +302,16 @@ func (a *AppState) destinationPanel(collect bool) {
 						}
 					})
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(5)).Children(func() {
-						ui.Text(draft.Title).Style(s.FontSize(13), s.SingleLine(true))
+						ui.Text(draft.Title).Style(s.FontSize(fsLabel), s.SingleLine(true))
 						if draft.SourceURL != "" {
-							ui.Text(draft.SourceURL).Style(s.FontSize(11), s.TextColor(tok.Muted), s.SingleLine(true))
+							ui.Text(draft.SourceURL).Style(s.FontSize(fsMeta), s.TextColor(tok.Muted), s.SingleLine(true))
 						}
 					})
 				})
 			})
 		}
 		ui.TextInput(a.folderQuery).Placeholder("搜索文件夹").OnSubmit(a.confirmDestination).Label("筛选目标文件夹").Style(s.Width(s.Fill), s.Height(30))
-		ui.ScrollView().Style(s.Width(s.Fill), s.Height(188), s.Radius(5), s.BorderWidth(1), s.BorderColor(tok.Border)).Children(func() {
+		ui.ScrollView().Style(s.Width(s.Fill), s.Height(188), s.Radius(rSM), s.BorderWidth(1), s.BorderColor(tok.Border)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill)).Children(func() {
 				ui.Dynamic(func() {
 					options := a.destinations()
@@ -338,7 +338,7 @@ func (a *AppState) destinationPanel(collect bool) {
 							}
 						}).Children(func() {
 							RenderSymbol("folder", 14, tok.Text2, "")
-							ui.Text(label).Style(s.FontSize(12), s.SingleLine(true))
+							ui.Text(label).Style(s.FontSize(fsBody), s.SingleLine(true))
 						})
 					}
 				})
@@ -354,7 +354,7 @@ func (a *AppState) destinationPanel(collect bool) {
 					return "新建 " + dir
 				}
 				return a.modalFolder.Get()
-			}).Style(s.Grow(1), s.FontSize(12), s.TextColor(tok.Text2), s.SingleLine(true))
+			}).Style(s.Grow(1), s.FontSize(fsBody), s.TextColor(tok.Text2), s.SingleLine(true))
 			a.action("取消", "", a.closeDialog)
 			ui.PrimaryButton(confirm).Disabled(func() bool { return collect && a.collectBusy.Get() }).OnClick(a.confirmDestination)
 		})

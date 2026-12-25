@@ -59,7 +59,7 @@ func (a *AppState) renderModals() {
 							a.renderCompressReport()
 						case ModalEmpty:
 							a.modalCard(380, func() {
-								ui.Text("清空回收站？").Style(s.FontSize(14), s.FontWeight(s.Bold))
+								ui.Text("清空回收站？").Style(s.FontSize(fsTitle), s.FontWeight(wSemibold))
 								hint(fmt.Sprintf("将永久删除回收站中的 %d 个文件。此操作无法撤销。", len(a.trashItems)))
 								line(func() {
 									ui.Spacer()
@@ -69,7 +69,7 @@ func (a *AppState) renderModals() {
 							})
 						case ModalPrompt:
 							a.modalCard(440, func() {
-								ui.Text("生成缩略图").Style(s.FontSize(14), s.FontWeight(s.Bold))
+								ui.Text("生成缩略图").Style(s.FontSize(fsTitle), s.FontWeight(wSemibold))
 								hint("这个资源库尚未生成缩略图。选择文件夹，或为整个资源库生成缩略图。")
 								a.folderChecks(200)
 								line(func() {
@@ -167,7 +167,7 @@ func (a *AppState) closeDialog() {
 func (a *AppState) themeBtn(label, pref string) {
 	isActive := func() bool { return a.themePref.Get() == pref }
 	ui.Box().Label(label).
-		Style(s.Width(0), s.Grow(1), s.Height(24), s.Radius(5), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), hoverFade).
+		Style(s.Width(0), s.Grow(1), s.Height(24), s.Radius(rSM), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), hoverFade).
 		Style(s.Background(func() s.Color {
 			if isActive() {
 				return a.tokens().Surface
@@ -186,11 +186,11 @@ func (a *AppState) themeBtn(label, pref string) {
 			a.ScheduleSavePrefs()
 		}).
 		Children(func() {
-			ui.Text(label).Style(s.FontSize(11.5), s.FontWeight(func() s.Weight {
+			ui.Text(label).Style(s.FontSize(fsMeta), s.FontWeight(func() s.Weight {
 				if isActive() {
-					return s.Weight(500)
+					return wMedium
 				}
-				return s.Weight(400)
+				return wRegular
 			}), s.TextColor(func() s.Color {
 				if isActive() {
 					return a.tokens().TextStrong
@@ -205,7 +205,7 @@ func (a *AppState) modalCard(width float32, body func()) {
 	ui.Column().
 		Style(
 			s.Width(width),
-			s.Radius(10),
+			s.Radius(rLG),
 			s.Padding(18),
 			s.Gap(12),
 			s.Background(tok.Surface),
@@ -218,7 +218,7 @@ func (a *AppState) modalCard(width float32, body func()) {
 
 func (a *AppState) modalSimpleInput(title, placeholder string, onConfirm func(string)) {
 	a.modalCard(380, func() {
-		ui.Text(title).Style(s.FontSize(14), s.FontWeight(s.Bold))
+		ui.Text(title).Style(s.FontSize(fsTitle), s.FontWeight(wSemibold))
 		ui.TextInput(a.modalInput).
 			Placeholder(placeholder).
 			OnSubmit(func() {
@@ -255,9 +255,9 @@ func (a *AppState) modalBatch() {
 		}
 	}
 	tok := a.tokens()
-	ui.Column().Label("批处理面板").Style(s.Width(420), s.Radius(10), s.Background(a.panelColor), s.Shadow(s.BoxShadow{Y: 12, Blur: 36, Color: s.RGBA(0, 0, 0, .32)})).Children(func() {
+	ui.Column().Label("批处理面板").Style(s.Width(420), s.Radius(rLG), s.Background(a.panelColor), s.Shadow(s.BoxShadow{Y: 12, Blur: 36, Color: s.RGBA(0, 0, 0, .32)})).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Height(54), s.Padding(0, 16), s.Align(s.Center)).Children(func() {
-			ui.Text("调整尺寸与格式").Style(s.FontSize(14), s.FontWeight(s.Weight(600)))
+			ui.Text("调整尺寸与格式").Style(s.FontSize(fsTitle), s.FontWeight(wSemibold))
 			ui.Spacer()
 			a.IconBtn("X", "", "关闭批处理", nil, a.closeDialog).Disabled(a.batchRunning)
 		})
@@ -269,13 +269,13 @@ func (a *AppState) modalBatch() {
 				line(func() {
 					for i, mode := range []imaging.ResizeMode{imaging.ResizeNone, imaging.ResizeMaxEdge, imaging.ResizePercent} {
 						name := []string{"不调整", "最长边", "百分比"}[i]
-						ui.Box().Label(name).Disabled(a.batchRunning).Style(s.Width(0), s.Grow(1), s.Height(28), s.Justify(s.Center), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Radius(5), s.Background(func() s.Color {
+						ui.Box().Label(name).Disabled(a.batchRunning).Style(s.Width(0), s.Grow(1), s.Height(28), s.Justify(s.Center), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Radius(rSM), s.Background(func() s.Color {
 							if a.batchResize.Get() == mode {
 								return tok.Accent
 							}
 							return tok.Hover
 						})).OnClick(func() { a.batchResize.Set(mode) }).Children(func() {
-							ui.Text(name).Style(s.FontSize(11.5), s.TextColor(func() s.Color {
+							ui.Text(name).Style(s.FontSize(fsMeta), s.TextColor(func() s.Color {
 								if a.batchResize.Get() == mode {
 									return s.Hex("#ffffff")
 								}
@@ -287,24 +287,24 @@ func (a *AppState) modalBatch() {
 			})
 			ui.Show(func() bool { return a.batchResize.Get() == imaging.ResizeMaxEdge }, func() {
 				line(func() {
-					ui.Text("最长边 (px)").Style(s.FontSize(12))
+					ui.Text("最长边 (px)").Style(s.FontSize(fsBody))
 					ui.Spacer()
 					ui.NumberInput(a.batchMaxEdge, 32, 8000, 1).Style(s.Width(145)).Disabled(a.batchRunning)
 				})
 			})
 			ui.Show(func() bool { return a.batchResize.Get() == imaging.ResizePercent }, func() {
 				line(func() {
-					ui.Text("缩放比例 (%)").Style(s.FontSize(12))
+					ui.Text("缩放比例 (%)").Style(s.FontSize(fsBody))
 					ui.Spacer()
 					ui.NumberInput(a.batchPercent, 5, 99, 1).Style(s.Width(145)).Disabled(a.batchRunning)
 				})
 			})
 			ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-				ui.Text(func() string { return fmt.Sprintf("压缩质量  %.0f", a.batchQuality.Get()) }).Style(s.FontSize(12), s.TextColor(tok.Text2))
+				ui.Text(func() string { return fmt.Sprintf("压缩质量  %.0f", a.batchQuality.Get()) }).Style(s.FontSize(fsBody), s.TextColor(tok.Text2))
 				ui.Slider(a.batchQuality, 30, 100).Style(s.Width(s.Fill), s.Height(22)).Disabled(a.batchRunning)
-				ui.Text("质量仅对 JPEG 和 HEIC 有效。PNG 和 WebP 采用无损编码。").Style(s.FontSize(11), s.TextColor(tok.Muted))
+				ui.Text("质量仅对 JPEG 和 HEIC 有效。PNG 和 WebP 采用无损编码。").Style(s.FontSize(fsMeta), s.TextColor(tok.Muted))
 			})
-			ui.Text("⚠ 处理会覆盖原图且不可撤销。标签、备注与收藏会保留。").Style(s.Width(s.Fill), s.Padding(9, 10), s.FontSize(11.5), s.TextColor(tok.Danger), s.Background(tok.DangerBg), s.Radius(5))
+			ui.Text("⚠ 处理会覆盖原图且不可撤销。标签、备注与收藏会保留。").Style(s.Width(s.Fill), s.Padding(9, 10), s.FontSize(fsMeta), s.TextColor(tok.Danger), s.Background(tok.DangerBg), s.Radius(rSM))
 			line(func() {
 				ui.Spacer()
 				a.action("取消", "", a.closeDialog).Style(s.Width(62)).Disabled(a.batchRunning)

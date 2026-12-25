@@ -545,7 +545,7 @@ func (a *AppState) folderLikeRow(r folderRowSpec) {
 		Label(r.label).
 		Tooltip(r.tooltip).
 		Style(
-			s.Width(s.Fill), s.Height(28), s.Padding(0, 8, 0, 8+r.indent), s.Radius(6), s.Align(s.Center), s.Gap(8),
+			s.Width(s.Fill), s.Height(28), s.Padding(0, 8, 0, 8+r.indent), s.Radius(rSM), s.Align(s.Center), s.Gap(8),
 			s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.Hover)), hoverFade,
 		).
 		Style(s.Background(func() s.Color {
@@ -581,11 +581,11 @@ func (a *AppState) folderLikeRow(r folderRowSpec) {
 			_ = r.dropOver.Get()
 			icon.Repaint()
 		})
-		ui.Text(r.name).Style(s.FontSize(12.5), s.FontWeight(func() s.Weight {
+		ui.Text(r.name).Style(s.FontSize(fsBody), s.FontWeight(func() s.Weight {
 			if r.selected.Get() {
-				return s.Weight(500)
+				return wMedium
 			}
-			return s.Weight(400)
+			return wRegular
 		}), s.TextColor(func() s.Color {
 			if r.muted {
 				return tok.Muted
@@ -596,7 +596,7 @@ func (a *AppState) folderLikeRow(r folderRowSpec) {
 			return tok.Text2
 		}), s.Grow(1), s.SingleLine(true))
 		if r.badge != "" {
-			ui.Text(r.badge).Style(s.FontSize(11), s.TextColor(tok.Muted))
+			ui.Text(r.badge).Style(s.FontSize(fsMeta), s.TextColor(tok.Muted))
 		}
 	})
 }
@@ -618,8 +618,8 @@ func (a *AppState) renderSettingsExternalTab() {
 		a.settingsGroup("外部文件夹", func() {
 			if len(list) == 0 {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(22, 14), s.Gap(6), s.Align(s.Center)).Children(func() {
-					ui.Text("还没有外部文件夹").Style(s.FontSize(12.5), s.FontWeight(s.Weight(500)), s.TextColor(tok.TextStrong))
-					ui.Text("把下载目录等资源库以外的文件夹加进来，就能在侧栏里和其他文件夹一样浏览、整理。").Style(s.FontSize(11.5), s.TextColor(tok.Muted))
+					ui.Text("还没有外部文件夹").Style(s.FontSize(fsBody), s.FontWeight(wMedium), s.TextColor(tok.TextStrong))
+					ui.Text("把下载目录等资源库以外的文件夹加进来，就能在侧栏里和其他文件夹一样浏览、整理。").Style(s.FontSize(fsMeta), s.TextColor(tok.Muted))
 				})
 				return
 			}
@@ -644,9 +644,9 @@ func (a *AppState) renderSettingsExternalTab() {
 						ui.TextInput(name).Placeholder("名称").Label("外部文件夹名称").Style(s.Width(s.Fill), s.MaxWidth(320), s.Height(28))
 						ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 							if missing {
-								ui.Text("找不到文件夹").Style(s.FontSize(11), s.TextColor(tok.Danger), s.NoShrink(true))
+								ui.Text("找不到文件夹").Style(s.FontSize(fsMeta), s.TextColor(tok.Danger), s.NoShrink(true))
 							}
-							ui.Text(shortPath(path)).Tooltip(path).Style(s.FontSize(11), s.TextColor(tok.Muted), s.SingleLine(true), s.Width(0), s.Grow(1), s.MinWidth(0))
+							ui.Text(shortPath(path)).Tooltip(path).Style(s.FontSize(fsMeta), s.TextColor(tok.Muted), s.SingleLine(true), s.Width(0), s.Grow(1), s.MinWidth(0))
 						})
 					})
 					ui.Row().Style(s.NoShrink(true), s.Gap(6), s.Align(s.Center)).Children(func() {
@@ -660,8 +660,8 @@ func (a *AppState) renderSettingsExternalTab() {
 	})
 	ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
 		a.action("添加外部文件夹…", "Plus", a.PickExternalFolder).Style(s.Height(30), s.Padding(0, 14))
-		ui.Text("新添加的排在文件夹列表最上面，可在侧栏拖动调整位置").Style(s.FontSize(11), s.TextColor(tok.Muted), s.Grow(1))
+		ui.Text("新添加的排在文件夹列表最上面，可在侧栏拖动调整位置").Style(s.FontSize(fsMeta), s.TextColor(tok.Muted), s.Grow(1))
 	})
 	ui.Text("外部文件夹不属于资源库，适合下载目录这类零散的图片。缓存和缩略图存放在 Picman 自己的目录里，不会写进这些文件夹；把图片拖到资源库的文件夹上即可移入资源库。").
-		Style(s.FontSize(11), s.TextColor(tok.Muted), s.Width(s.Fill), s.Padding(0, 2))
+		Style(s.FontSize(fsMeta), s.TextColor(tok.Muted), s.Width(s.Fill), s.Padding(0, 2))
 }

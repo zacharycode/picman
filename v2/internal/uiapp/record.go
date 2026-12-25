@@ -390,7 +390,7 @@ func (a *AppState) renderRecordButton() {
 		return false
 	}
 	a.IconBtn("Video", "录", "录屏 (⌘⇧R)：单击屏幕录整屏，拖动框选区域；右键可直接选屏幕。录制时用浮动控制条暂停、停止或放弃", active,
-		func() { a.ToggleRecording(0) }).Style(s.Width(26), s.Height(26), s.Radius(6)).ContextMenu(a.recordMenu)
+		func() { a.ToggleRecording(0) }).Style(s.Width(26), s.Height(26), s.Radius(rSM)).ContextMenu(a.recordMenu)
 }
 
 func (a *AppState) recordMenu(m *ui.Menu) {
@@ -437,18 +437,18 @@ func (a *AppState) renderSettingsRecordTab() {
 		})
 		// The estimate, for every screen.
 		ui.Column().Style(s.Width(s.Fill), s.Padding(10, 14, 12, 14), s.Gap(6)).Children(func() {
-			ui.Text("预估大小").Style(s.FontSize(12), s.FontWeight(s.Weight(600)), s.TextColor(tok.TextStrong))
+			ui.Text("预估大小").Style(s.FontSize(fsBody), s.FontWeight(wSemibold), s.TextColor(tok.TextStrong))
 			ds := a.displays()
 			if len(ds) == 0 {
 				ds = []screenrec.Display{{Name: "1080p 屏幕（参考）", PixelWidth: 1920, PixelHeight: 1080}}
 			}
 			for _, d := range ds {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(1)).Children(func() {
-					ui.Text(d.Name).Tooltip(d.Name).Style(s.Width(s.Fill), s.FontSize(11.5), s.TextColor(tok.Text2), s.SingleLine(true))
+					ui.Text(d.Name).Tooltip(d.Name).Style(s.Width(s.Fill), s.FontSize(fsMeta), s.TextColor(tok.Text2), s.SingleLine(true))
 					ui.Text(func() string {
 						w, h, perMin := a.recordingEstimate(d)
 						return fmt.Sprintf("%d×%d · 每分钟最多约 %s · 1 小时最多约 %s", w, h, FormatBytes(perMin), FormatBytes(perMin*60))
-					}).Style(s.Width(s.Fill), s.FontSize(12), s.FontWeight(s.Weight(500)), s.FontFeatures("tnum"), s.TextColor(tok.TextStrong))
+					}).Style(s.Width(s.Fill), s.FontSize(fsBody), s.FontWeight(wMedium), s.FontFeatures("tnum"), s.TextColor(tok.TextStrong))
 				})
 			}
 			hint("这是画面一直在变化时的上限。画面静止时几乎不增加体积，框选区域按面积相应更小，所以实际文件通常远小于上限。")
@@ -480,7 +480,7 @@ func (a *AppState) renderSettingsRecordTab() {
 						d = "~" + strings.TrimPrefix(d, home)
 					}
 					return d
-				}).Tooltip(a.recDir.Peek()).Style(s.FontSize(11.5), s.TextColor(tok.Text2), s.SingleLine(true), s.MaxWidth(170))
+				}).Tooltip(a.recDir.Peek()).Style(s.FontSize(fsMeta), s.TextColor(tok.Text2), s.SingleLine(true), s.MaxWidth(170))
 				a.action("更改…", "", a.pickRecordDir).Style(s.Height(28), s.Padding(0, 10))
 				a.action("打开", "", a.openRecordDir).Style(s.Height(28), s.Padding(0, 10))
 			})
@@ -536,7 +536,7 @@ func (a *AppState) resetRecordAccess() {
 
 func (a *AppState) modalRecordAccess() {
 	a.modalCard(460, func() {
-		ui.Text("需要屏幕录制权限").Style(s.FontSize(14), s.FontWeight(s.Bold))
+		ui.Text("需要屏幕录制权限").Style(s.FontSize(fsTitle), s.FontWeight(wSemibold))
 		hint("在「系统设置 › 隐私与安全性 › 录屏与系统录音」中打开 Picman 的开关，然后重新打开 Picman。")
 		hint("如果那里的 Picman 已经是打开状态，那是旧版本留下的授权，这个版本用不了。点「重置授权」清掉它，再把开关打开一次。")
 		ui.Show(a.recAccessReset.Get, func() {

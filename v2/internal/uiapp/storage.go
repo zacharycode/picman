@@ -3,6 +3,7 @@ package uiapp
 import (
 	"fmt"
 	"sort"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -53,7 +54,9 @@ func stepOf(steps []int, names []string, name string) int {
 }
 
 // minMB and minEdgePx are the storage page's thresholds.
-func (st *storageState) minMB() int { return stepOf(storageSizeSteps, storageSizeNames(), st.minSize.Get()) }
+func (st *storageState) minMB() int {
+	return stepOf(storageSizeSteps, storageSizeNames(), st.minSize.Get())
+}
 
 func (st *storageState) minEdgePx() int {
 	return stepOf(storageEdgeSteps, storageEdgeNames(), st.minEdge.Get())
@@ -67,8 +70,12 @@ func (st *storageState) peekMinEdgePx() int {
 	return stepOf(storageEdgeSteps, storageEdgeNames(), st.minEdge.Peek())
 }
 
-// storageTopN is how many of the largest files the page lists.
-const storageTopN = 10
+// storageTopN is how many of the largest files the page lists at first;
+// 显示更多 adds storageMoreN at a time.
+const (
+	storageTopN  = 10
+	storageMoreN = 20
+)
 
 // storageView narrows the grid to some assets, the largest first: set from
 // the storage page, dropped when the section or folder changes.
@@ -80,7 +87,11 @@ type storageView struct {
 }
 
 type storageState struct {
-	view    *ui.Signal[*storageView]
+	view  *ui.Signal[*storageView]
+	tab   *ui.Signal[string] // the analysis shown: one of storageTabs
+	shown *ui.Signal[int]    // how many of the largest files are listed
+	kind  *ui.Signal[string] // the format the largest files are narrowed to
+
 	minSize *ui.Signal[string] // one of storageSizeNames
 	minEdge *ui.Signal[string] // one of storageEdgeNames
 }
@@ -92,6 +103,9 @@ func (a *AppState) storage() *storageState {
 	if st == nil {
 		st = &storageState{
 			view:    ui.NewSignal[*storageView](nil),
+			tab:     ui.NewSignal(storageTabs[0]),
+			shown:   ui.NewSignal(storageTopN),
+			kind:    ui.NewSignal(storageAllKinds),
 			minSize: ui.NewSignal(storageSizeNames()[2]),
 			minEdge: ui.NewSignal(storageEdgeNames()[1]),
 		}
@@ -130,14 +144,14 @@ var storageKinds = []struct {
 	color s.Color
 	of    func(protocol.AssetKind) bool
 }{
-	{"JPEG", s.Hex("#2F80FF"), func(k protocol.AssetKind) bool { return k == protocol.KindJPG }},
-	{"PNG", s.Hex("#8B6CEF"), func(k protocol.AssetKind) bool { return k == protocol.KindPNG }},
-	{"HEIC", s.Hex("#F0A23B"), func(k protocol.AssetKind) bool { return k == protocol.KindHEIC }},
-	{"WebP / AVIF", s.Hex("#23B3A3"), func(k protocol.AssetKind) bool { return k == protocol.KindWebP || k == protocol.KindAVIF }},
-	{"JPEG XL", s.Hex("#53C060"), func(k protocol.AssetKind) bool { return k == protocol.KindJXL }},
-	{"GIF", s.Hex("#E8608E"), func(k protocol.AssetKind) bool { return k == protocol.KindGIF }},
-	{"视频", s.Hex("#EE6D4E"), isVideoKind},
-	{"其他", s.Hex("#A3A3AB"), func(protocol.AssetKind) bool { return true }},
+	{"JPEG", tintBlue, func(k protocol.AssetKind) bool { return k == protocol.KindJPG }},
+	{"PNG", tintPurple, func(k protocol.AssetKind) bool { return k == protocol.KindPNG }},
+	{"HEIC", tintOrange, func(k protocol.AssetKind) bool { return k == protocol.KindHEIC }},
+	{"WebP / AVIF", tintTeal, func(k protocol.AssetKind) bool { return k == protocol.KindWebP || k == protocol.KindAVIF }},
+	{"JPEG XL", tintGreen, func(k protocol.AssetKind) bool { return k == protocol.KindJXL }},
+	{"GIF", tintPink, func(k protocol.AssetKind) bool { return k == protocol.KindGIF }},
+	{"视频", tintRed, isVideoKind},
+	{"其他", tintGray, func(protocol.AssetKind) bool { return true }},
 }
 
 // storageGroup is some assets and their size.
@@ -170,7 +184,33 @@ type storageReport struct {
 	// large are the files from minBytes, huge the images longer than
 	// minEdge, png and jpg those formats.
 	large, huge, png, jpg storageGroup
-	top                   []int // the largest files, largest first
+	top                   []int // every file, the largest first
+	// folders and years break the space down, the largest folder and the
+	// newest year first.
+	folders, years []storageSlice
+}
+
+// storageSlice is the part of the space one folder or one year takes.
+type storageSlice struct {
+	key   string
+	bytes int64
+	count int
+}
+
+// storageYear is the year r was last modified, or 未知.
+func storageYear(r *library.AssetRecord) string {
+	if r.ModifiedUnix <= 0 {
+		return "未知"
+	}
+	return time.Unix(r.ModifiedUnix, 0).Format("2006")
+}
+
+func slicesOf(m map[string]*storageSlice) []storageSlice {
+	out := make([]storageSlice, 0, len(m))
+	for _, v := range m {
+		out = append(out, *v)
+	}
+	return out
 }
 
 func storageReportOf(c *library.Catalog, minBytes int64, minEdge int) storageReport {
@@ -182,11 +222,27 @@ func storageReportOf(c *library.Catalog, minBytes int64, minEdge int) storageRep
 	for k, sk := range storageKinds {
 		r.kinds[k] = storageKind{name: sk.name, color: sk.color}
 	}
+	folders, years := map[string]*storageSlice{}, map[string]*storageSlice{}
+	tally := func(m map[string]*storageSlice, key string, b int64) {
+		sl := m[key]
+		if sl == nil {
+			sl = &storageSlice{key: key}
+			m[key] = sl
+		}
+		sl.bytes += b
+		sl.count++
+	}
 	for i := range c.Assets {
 		a := &c.Assets[i]
 		b := assetBytes(a)
 		r.total += b
 		r.count++
+		folder := a.Folder
+		if folder == "" {
+			folder = "/"
+		}
+		tally(folders, folder, b)
+		tally(years, storageYear(a), b)
 		for k, sk := range storageKinds {
 			if sk.of(a.Kind) {
 				r.kinds[k].bytes += b
@@ -212,7 +268,16 @@ func storageReportOf(c *library.Catalog, minBytes int64, minEdge int) storageRep
 		top[i] = i
 	}
 	sort.SliceStable(top, func(x, y int) bool { return assetBytes(&c.Assets[top[x]]) > assetBytes(&c.Assets[top[y]]) })
-	r.top = top[:min(storageTopN, len(top))]
+	r.top = top
+	r.folders = slicesOf(folders)
+	sort.Slice(r.folders, func(x, y int) bool {
+		if r.folders[x].bytes != r.folders[y].bytes {
+			return r.folders[x].bytes > r.folders[y].bytes
+		}
+		return r.folders[x].key < r.folders[y].key
+	})
+	r.years = slicesOf(years)
+	sort.Slice(r.years, func(x, y int) bool { return r.years[x].key > r.years[y].key })
 	return r
 }
 
@@ -313,7 +378,7 @@ func (a *AppState) renderStorageViewBar() {
 						sum += assetBytes(&a.catalog.Assets[i])
 					}
 					return fmt.Sprintf("%s · %d 张 · 共 %s · 从大到小", v.label, len(a.visibleIdx), FormatBytes(sum))
-				}).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12.5), s.FontWeight(s.Weight(500)), s.TextColor(tok.Text), s.SingleLine(true))
+				}).Style(s.Grow(1), s.MinWidth(0), s.FontSize(fsBody), s.FontWeight(wMedium), s.TextColor(tok.Text), s.SingleLine(true))
 				a.action("全选", "", a.SelectAllVisible).Style(s.Height(26), s.Padding(0, 10))
 				a.action("压缩这些…", "Archive", func() {
 					v := st.view.Peek()
@@ -325,245 +390,7 @@ func (a *AppState) renderStorageViewBar() {
 					_ = a.filterRev.Get()
 					return len(a.visibleIdx) == 0
 				})
-				a.IconBtn("X", "", "退出空间视图", nil, a.ClearStorageView).Style(s.Width(24), s.Height(24), s.Radius(6))
+				a.IconBtn("X", "", "退出空间视图", nil, a.ClearStorageView).Style(s.Width(24), s.Height(24), s.Radius(rSM))
 			})
-	})
-}
-
-// renderStorageSettings is the storage part of the library settings.
-func (a *AppState) renderStorageSettings() {
-	st := a.storage()
-	tok := a.tokens()
-	report := func() storageReport {
-		_ = a.libraryRev.Get()
-		return storageReportOf(a.catalog, int64(st.minMB())<<20, st.minEdgePx())
-	}
-
-	a.settingsGroup("存储空间", func() {
-		ui.Column().Style(s.Width(s.Fill), s.Padding(14, 16, 14, 16), s.Gap(10)).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.End), s.Gap(8)).Children(func() {
-				ui.Text(func() string { return FormatBytes(report().total) }).
-					Style(s.FontSize(22), s.FontWeight(s.Weight(600)), s.TextColor(tok.TextStrong))
-				ui.Text(func() string { return fmt.Sprintf("原图 · %d 个文件", report().count) }).
-					Style(s.FontSize(12), s.TextColor(tok.Muted), s.Padding(0, 0, 4, 0))
-				ui.Spacer()
-				ui.Text(func() string {
-					m := a.metrics.Get()
-					_ = a.trashRev.Get()
-					var trash uint64
-					for _, it := range a.trashItems {
-						trash += it.SizeKB
-					}
-					return "缩略图缓存 " + FormatKB(m.disk) + " · 回收站 " + FormatKB(trash)
-				}).Style(s.FontSize(11.5), s.TextColor(tok.Muted), s.Padding(0, 0, 4, 0))
-			})
-			// The bar: each format its share of the space.
-			bar := ui.Box().Label("各格式占用").Style(s.Width(s.Fill), s.Height(10)).Draw(func(p *ui.Painter, r ui.Rect) {
-				rep := report()
-				if rep.total <= 0 {
-					p.Fill(r, tok.Surface2, r.H/2)
-					return
-				}
-				// Each format a rounded segment, a hairline apart.
-				const gap = 2
-				var shown []storageKind
-				for _, k := range rep.kinds {
-					if k.bytes > 0 {
-						shown = append(shown, k)
-					}
-				}
-				room := r.W - gap*float32(len(shown)-1)
-				x := r.X
-				for _, k := range shown {
-					w := max(room*float32(float64(k.bytes)/float64(rep.total)), r.H)
-					w = min(w, r.X+r.W-x)
-					p.Fill(ui.Rect{X: x, Y: r.Y, W: w, H: r.H}, k.color, r.H/2)
-					x += w + gap
-				}
-			})
-			ui.Effect(func() { _ = report(); bar.Repaint() })
-			ui.Dynamic(func() {
-				rep := report()
-				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(12)).Children(func() {
-					for _, k := range rep.kinds {
-						if k.count == 0 {
-							continue
-						}
-						ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
-							ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(k.color))
-							ui.Text(k.name).Style(s.FontSize(11.5), s.TextColor(tok.Text))
-							ui.Text(fmt.Sprintf("%s · %d", FormatBytes(k.bytes), k.count)).Style(s.FontSize(11.5), s.TextColor(tok.Muted))
-						})
-					}
-				})
-			})
-		})
-	})
-
-	a.settingsGroup("节省空间", func() {
-		suggestion := func(icon string, tint s.Color, title string, divider bool, sub func() string, control func(), has func() bool, view func(), compress func(), canCompress func() bool) {
-			bw := float32(0)
-			if divider {
-				bw = 1
-			}
-			ui.Row().
-				Label(title).
-				Style(s.Width(s.Fill), s.MinHeight(56), s.Padding(10, 14), s.Align(s.Center), s.Gap(12), s.BorderWidth(0, 0, bw, 0), s.BorderColor(tok.Border)).
-				Children(func() {
-					ui.Box().Style(s.Width(30), s.Height(30), s.NoShrink(true), s.Radius(8), s.Align(s.Center), s.Justify(s.Center), s.Background(func() s.Color {
-						c := tint
-						c.A = 30
-						return c
-					})).Children(func() {
-						ui.Box().Style(s.Width(15), s.Height(15)).Draw(func(p *ui.Painter, r ui.Rect) { p.Icon(icons[icon], r, tint) })
-					})
-					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-						ui.Text(title).Style(s.FontSize(13), s.FontWeight(s.Weight(500)), s.TextColor(tok.TextStrong), s.SingleLine(true))
-						ui.Text(sub).Style(s.FontSize(11.5), s.TextColor(tok.Muted), s.Width(s.Fill))
-					})
-					if control != nil {
-						control()
-					}
-					a.action("查看", "", view).Style(s.Height(28), s.Padding(0, 12)).Disabled(func() bool { return !has() })
-					a.action("压缩…", "Archive", compress).Style(s.Height(28), s.Padding(0, 12)).Disabled(func() bool { return !canCompress() })
-				})
-		}
-		count := func(g storageGroup, what string) string {
-			if len(g.idxs) == 0 {
-				return "没有" + what
-			}
-			return fmt.Sprintf("%d 张，共 %s", len(g.idxs), FormatBytes(g.bytes))
-		}
-		sizeNames, edgeNames := storageSizeNames(), storageEdgeNames()
-
-		suggestion("HardDrive", s.Hex("#2F80FF"), "大文件", true,
-			func() string { return count(report().large, "这么大的文件") },
-			func() { ui.Select(st.minSize, sizeNames).Label("大文件的大小").Style(s.Width(104), s.Height(28)) },
-			func() bool { return len(report().large.idxs) > 0 },
-			func() {
-				least := int64(st.peekMinMB()) << 20
-				a.ShowStorageView(fmt.Sprintf("不小于 %d MB 的文件", st.peekMinMB()), func(r *library.AssetRecord) bool { return assetBytes(r) >= least })
-			},
-			func() {
-				g := report().large
-				a.openCompressPreset(fmt.Sprintf("不小于 %d MB 的 %d 张", st.peekMinMB(), len(g.idxs)), g.idxs, 1, 0)
-			},
-			func() bool { return report().large.compressible(a.catalog) > 0 })
-
-		suggestion("Maximize2", s.Hex("#F0A23B"), "超大尺寸", true,
-			func() string {
-				g := report().huge
-				if len(g.idxs) == 0 {
-					return "没有这么大的图片"
-				}
-				return count(g, "") + fmt.Sprintf("，压缩时可缩小到最长边 %d px", st.minEdgePx())
-			},
-			func() { ui.Select(st.minEdge, edgeNames).Label("超大尺寸的最长边").Style(s.Width(104), s.Height(28)) },
-			func() bool { return len(report().huge.idxs) > 0 },
-			func() {
-				edge := uint32(st.peekMinEdgePx())
-				a.ShowStorageView(fmt.Sprintf("最长边超过 %d px 的图片", edge), func(r *library.AssetRecord) bool {
-					return !isVideoKind(r.Kind) && max(r.Width, r.Height) > edge
-				})
-			},
-			func() {
-				g := report().huge
-				edge := st.peekMinEdgePx()
-				a.openCompressPreset(fmt.Sprintf("最长边超过 %d px 的 %d 张", edge, len(g.idxs)), g.idxs, 1, edge)
-			},
-			func() bool { return report().huge.compressible(a.catalog) > 0 })
-
-		suggestion("Image", s.Hex("#8B6CEF"), "PNG 转 JPEG XL", true,
-			func() string {
-				g := report().png
-				if len(g.idxs) == 0 {
-					return "没有 PNG 图片"
-				}
-				return count(g, "") + "，无损转换，像素完全不变"
-			},
-			nil,
-			func() bool { return len(report().png.idxs) > 0 },
-			func() {
-				a.ShowStorageView("PNG 图片", func(r *library.AssetRecord) bool { return r.Kind == protocol.KindPNG })
-			},
-			func() {
-				g := report().png
-				a.openCompressPreset(fmt.Sprintf("%d 张 PNG", len(g.idxs)), g.idxs, 0, 0)
-			},
-			func() bool { return len(report().png.idxs) > 0 })
-
-		suggestion("Archive", s.Hex("#53C060"), "JPG 转 JPEG XL", false,
-			func() string {
-				g := report().jpg
-				if len(g.idxs) == 0 {
-					return "没有 JPG 图片"
-				}
-				return count(g, "") + "，无损转换，约小两成，可原样还原为 JPG"
-			},
-			nil,
-			func() bool { return len(report().jpg.idxs) > 0 },
-			func() {
-				a.ShowStorageView("JPG 图片", func(r *library.AssetRecord) bool { return r.Kind == protocol.KindJPG })
-			},
-			func() {
-				g := report().jpg
-				a.openCompressPreset(fmt.Sprintf("%d 张 JPG", len(g.idxs)), g.idxs, 0, 0)
-			},
-			func() bool { return len(report().jpg.idxs) > 0 })
-	})
-	hint("压缩后原图移入 Picman 回收站，可随时撤销；确认满意后清空回收站，空间才会真正释放。")
-
-	a.settingsGroup("最大的文件", func() {
-		ui.Dynamic(func() {
-			rep := report()
-			if len(rep.top) == 0 || a.catalog == nil {
-				a.settingsRow("资源库里还没有文件", "", false, nil)
-				return
-			}
-			largest := assetBytes(&a.catalog.Assets[rep.top[0]])
-			topIDs := map[string]bool{}
-			for _, i := range rep.top {
-				topIDs[a.catalog.Assets[i].ID] = true
-			}
-			for n, i := range rep.top {
-				r := &a.catalog.Assets[i]
-				b := assetBytes(r)
-				dims := ""
-				if r.Width > 0 && r.Height > 0 {
-					dims = fmt.Sprintf(" · %d×%d", r.Width, r.Height)
-				}
-				bw := float32(1)
-				if n == len(rep.top)-1 {
-					bw = 0
-				}
-				id := r.ID
-				ui.Row().
-					Label("最大的文件 "+r.Name).
-					Style(s.Width(s.Fill), s.Height(44), s.Padding(0, 14), s.Gap(12), s.Align(s.Center), s.BorderWidth(0, 0, bw, 0), s.BorderColor(tok.Border),
-						s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.Hover)), hoverFade).
-					OnClick(func() {
-						a.ShowStorageView(fmt.Sprintf("最大的 %d 个文件", len(topIDs)), func(r *library.AssetRecord) bool { return topIDs[r.ID] })
-						for vp, ci := range a.visibleIdx {
-							if a.catalog.Assets[ci].ID == id {
-								a.SelectSingle(vp)
-								a.gallery.ScrollToTile(vp)
-								break
-							}
-						}
-					}).
-					Children(func() {
-						ui.Column().Style(s.Width(0), s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-							ui.Text(r.Name).Style(s.Width(s.Fill), s.FontSize(12.5), s.TextColor(tok.Text), s.SingleLine(true))
-							ui.Text(r.Folder+" · "+string(r.Kind)+dims).Style(s.Width(s.Fill), s.FontSize(11), s.TextColor(tok.Muted), s.SingleLine(true))
-						})
-						share := float32(float64(b) / float64(max(largest, 1)))
-						ui.Box().Style(s.Width(96), s.Height(4), s.NoShrink(true)).Draw(func(p *ui.Painter, rr ui.Rect) {
-							p.Fill(rr, tok.Surface2, 2)
-							p.Fill(ui.Rect{X: rr.X, Y: rr.Y, W: max(rr.W*share, 3), H: rr.H}, tok.Accent, 2)
-						})
-						ui.Text(FormatBytes(b)).Style(s.Width(72), s.NoShrink(true), s.FontSize(12), s.FontWeight(s.Weight(500)), s.TextColor(tok.TextStrong), s.TextAlign(s.End))
-					})
-			}
-		})
 	})
 }

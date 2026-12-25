@@ -103,12 +103,12 @@ func (a *AppState) renderSourceRow() {
 	}
 	ui.Show(func() bool { return src().link() != "" }, func() {
 		ui.Row().Style(s.Width(s.Fill), s.Height(16), s.Align(s.Center), s.Gap(8)).Children(func() {
-			ui.Text("来源").Style(s.FontSize(12), s.TextColor(tok.Text2), s.NoShrink(true))
+			ui.Text("来源").Style(s.FontSize(fsBody), s.TextColor(tok.Text2), s.NoShrink(true))
 			ui.Spacer()
 			ui.Text(func() string { return shortURL(src().link()) }).
 				Label("打开来源网页").
 				Tooltip(func() string { return src().link() }).
-				Style(s.SingleLine(true), s.MinWidth(0), s.FontSize(11.5), s.TextColor(tok.Accent), s.Cursor(s.CursorPointer)).
+				Style(s.SingleLine(true), s.MinWidth(0), s.FontSize(fsMeta), s.TextColor(tok.Accent), s.Cursor(s.CursorPointer)).
 				OnClick(func() {
 					if u := src().link(); u != "" && a.ctx != nil {
 						a.ctx.OpenURL(u)

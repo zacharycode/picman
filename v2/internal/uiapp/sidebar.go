@@ -37,7 +37,7 @@ func (a *AppState) renderSidebar() {
 			DragWindow().
 			Children(func() {
 				ui.Spacer()
-				a.IconBtn("sidebar.left", "◧", "显示/隐藏左侧栏 (⌘\\)", nil, a.ToggleSidebar).Style(s.Width(24), s.Height(24), s.Radius(6))
+				a.IconBtn("sidebar.left", "◧", "显示/隐藏左侧栏 (⌘\\)", nil, a.ToggleSidebar).Style(s.Width(24), s.Height(24), s.Radius(rSM))
 			})
 
 		// ── 1. Library & Folder Pane ──
@@ -71,7 +71,7 @@ func (a *AppState) renderSidebar() {
 						s.Padding(4, 8),
 						s.Gap(4),
 						s.Align(s.Center),
-						s.Radius(6),
+						s.Radius(rSM),
 						s.Cursor(s.CursorPointer),
 						s.Hover(s.Background(a.tokens().Hover)),
 						hoverFade,
@@ -89,8 +89,8 @@ func (a *AppState) renderSidebar() {
 							}
 							return "未打开资源库"
 						}).Style(
-							s.FontSize(13),
-							s.FontWeight(s.Weight(600)),
+							s.FontSize(fsLabel),
+							s.FontWeight(wSemibold),
 							s.TextColor(a.tokens().TextStrong),
 							s.SingleLine(true),
 						)
@@ -98,7 +98,7 @@ func (a *AppState) renderSidebar() {
 					})
 
 				// Open a new folder as library (⌘O)
-				a.IconBtn("FolderOpen", "📂", "打开图片文件夹作为资源库 (⌘O)", nil, a.PickAndOpenLibrary).Style(s.Width(24), s.Height(24), s.Radius(6))
+				a.IconBtn("FolderOpen", "📂", "打开图片文件夹作为资源库 (⌘O)", nil, a.PickAndOpenLibrary).Style(s.Width(24), s.Height(24), s.Radius(rSM))
 
 				// Toggle folder search input (aligned vertically to exact same X as sidebar.left above!)
 				a.IconBtn("magnifyingglass", "🔍", "搜索文件夹", func() bool {
@@ -109,7 +109,7 @@ func (a *AppState) renderSidebar() {
 					if !open {
 						a.folderSearch.Set("")
 					}
-				}).Style(s.Width(24), s.Height(24), s.Radius(6))
+				}).Style(s.Width(24), s.Height(24), s.Radius(rSM))
 			})
 
 			// Collapsible inline folder search box
@@ -154,7 +154,7 @@ func (a *AppState) renderSidebar() {
 									s.Width(s.Fill),
 									s.Height(28),
 									s.Padding(0, 8),
-									s.Radius(6),
+									s.Radius(rSM),
 									s.Align(s.Center),
 									s.Gap(8),
 									s.Cursor(s.CursorPointer),
@@ -199,18 +199,18 @@ func (a *AppState) renderSidebar() {
 										_ = isAllSel.Get()
 										allIcon.Repaint()
 									})
-									ui.Text("全部素材").Style(s.FontSize(12.5), s.FontWeight(func() s.Weight {
+									ui.Text("全部素材").Style(s.FontSize(fsBody), s.FontWeight(func() s.Weight {
 										if isAllSel.Get() {
-											return s.Weight(500)
+											return wMedium
 										}
-										return s.Weight(400)
+										return wRegular
 									}), s.TextColor(func() s.Color {
 										if isAllSel.Get() {
 											return tok.TextStrong
 										}
 										return tok.Text2
 									}), s.Grow(1), s.NoWrap(true))
-									ui.Text(fmt.Sprintf("%d", len(cat.Assets))).Style(s.FontSize(11), s.TextColor(tok.Muted))
+									ui.Text(fmt.Sprintf("%d", len(cat.Assets))).Style(s.FontSize(fsMeta), s.TextColor(tok.Muted))
 								})
 
 							// 2) "已收藏" quick smart filter row (drop assets here to mark Favorite!)
@@ -233,7 +233,7 @@ func (a *AppState) renderSidebar() {
 									s.Width(s.Fill),
 									s.Height(28),
 									s.Padding(0, 8),
-									s.Radius(6),
+									s.Radius(rSM),
 									s.Align(s.Center),
 									s.Gap(8),
 									s.Cursor(s.CursorPointer),
@@ -281,11 +281,11 @@ func (a *AppState) renderSidebar() {
 										_ = favDropOver.Get()
 										favIcon.Repaint()
 									})
-									ui.Text("已收藏").Style(s.FontSize(12.5), s.FontWeight(func() s.Weight {
+									ui.Text("已收藏").Style(s.FontSize(fsBody), s.FontWeight(func() s.Weight {
 										if isFavSel.Get() {
-											return s.Weight(500)
+											return wMedium
 										}
-										return s.Weight(400)
+										return wRegular
 									}), s.TextColor(func() s.Color {
 										if isFavSel.Get() {
 											return tok.TextStrong
@@ -293,7 +293,7 @@ func (a *AppState) renderSidebar() {
 										return tok.Text2
 									}), s.Grow(1), s.NoWrap(true))
 									if favCount > 0 {
-										ui.Text(fmt.Sprintf("%d", favCount)).Style(s.FontSize(11), s.TextColor(tok.Muted))
+										ui.Text(fmt.Sprintf("%d", favCount)).Style(s.FontSize(fsMeta), s.TextColor(tok.Muted))
 									}
 								})
 
@@ -307,7 +307,7 @@ func (a *AppState) renderSidebar() {
 									s.Width(s.Fill),
 									s.Height(28),
 									s.Padding(0, 8),
-									s.Radius(6),
+									s.Radius(rSM),
 									s.Align(s.Center),
 									s.Gap(8),
 									s.Cursor(s.CursorPointer),
@@ -342,11 +342,11 @@ func (a *AppState) renderSidebar() {
 										_ = isUntaggedSel.Get()
 										utIcon.Repaint()
 									})
-									ui.Text("未打标签").Style(s.FontSize(12.5), s.FontWeight(func() s.Weight {
+									ui.Text("未打标签").Style(s.FontSize(fsBody), s.FontWeight(func() s.Weight {
 										if isUntaggedSel.Get() {
-											return s.Weight(500)
+											return wMedium
 										}
-										return s.Weight(400)
+										return wRegular
 									}), s.TextColor(func() s.Color {
 										if isUntaggedSel.Get() {
 											return tok.TextStrong
@@ -354,7 +354,7 @@ func (a *AppState) renderSidebar() {
 										return tok.Text2
 									}), s.Grow(1), s.NoWrap(true))
 									if untaggedCount > 0 {
-										ui.Text(fmt.Sprintf("%d", untaggedCount)).Style(s.FontSize(11), s.TextColor(tok.Muted))
+										ui.Text(fmt.Sprintf("%d", untaggedCount)).Style(s.FontSize(fsMeta), s.TextColor(tok.Muted))
 									}
 								})
 
@@ -376,7 +376,7 @@ func (a *AppState) renderSidebar() {
 							a.renderSmartFolders(tok)
 
 							if len(cat.Folders) > 1 || len(a.externals()) > 0 {
-								ui.Text("文件夹").Style(s.FontSize(11), s.FontWeight(s.Weight(600)), s.TextColor(tok.Muted), s.Padding(8, 8, 3, 8))
+								ui.Text("文件夹").Style(s.FontSize(fsMeta), s.FontWeight(wSemibold), s.TextColor(tok.Muted), s.Padding(8, 8, 3, 8))
 							}
 						}
 
@@ -406,7 +406,7 @@ func (a *AppState) renderSidebar() {
 									s.Width(s.Fill),
 									s.Height(28),
 									s.Padding(0, 8),
-									s.Radius(6),
+									s.Radius(rSM),
 									s.Align(s.Center),
 									s.Gap(8),
 									s.Cursor(s.CursorPointer),
@@ -511,11 +511,11 @@ func (a *AppState) renderSidebar() {
 										_ = dropOver.Get()
 										folderIcon.Repaint()
 									})
-									ui.Text(folder.Name).Style(s.FontSize(12.5), s.FontWeight(func() s.Weight {
+									ui.Text(folder.Name).Style(s.FontSize(fsBody), s.FontWeight(func() s.Weight {
 										if isSelected.Get() {
-											return s.Weight(500)
+											return wMedium
 										}
-										return s.Weight(400)
+										return wRegular
 									}), s.TextColor(func() s.Color {
 										if isSelected.Get() {
 											return tok.TextStrong
@@ -525,7 +525,7 @@ func (a *AppState) renderSidebar() {
 									if isPinned {
 										RenderSymbol("Pin", 10.5, tok.Accent, "")
 									}
-									ui.Text(fmt.Sprintf("%d", folder.Count)).Style(s.FontSize(11), s.TextColor(tok.Muted))
+									ui.Text(fmt.Sprintf("%d", folder.Count)).Style(s.FontSize(fsMeta), s.TextColor(tok.Muted))
 								})
 							for _, xp := range extGroups[fp] {
 								shown++
@@ -538,7 +538,7 @@ func (a *AppState) renderSidebar() {
 							if q != "" {
 								msg = "没有匹配的文件夹"
 							}
-							ui.Text(msg).Style(s.FontSize(11.5), s.TextColor(a.tokens().Muted), s.Padding(6, 8))
+							ui.Text(msg).Style(s.FontSize(fsMeta), s.TextColor(a.tokens().Muted), s.Padding(6, 8))
 						}
 					})
 				})
@@ -550,7 +550,7 @@ func (a *AppState) renderSidebar() {
 		// ── 2. Tag Pane ──
 		ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Overflow(s.Clip)).Children(func() {
 			ui.Row().Style(s.Height(28), s.Padding(4, 16, 0, 16), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-				ui.Text("标签").Style(s.FontSize(11), s.FontWeight(s.Weight(600)), s.TextColor(a.tokens().Muted))
+				ui.Text("标签").Style(s.FontSize(fsMeta), s.FontWeight(wSemibold), s.TextColor(a.tokens().Muted))
 			})
 
 			ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
@@ -579,7 +579,7 @@ func (a *AppState) renderSidebar() {
 								})
 							}
 							if len(a.catalog.Tags) == 0 {
-								ui.Text("暂无标签").Style(s.FontSize(11), s.TextColor(tok.Muted), s.Padding(4, 8))
+								ui.Text("暂无标签").Style(s.FontSize(fsMeta), s.TextColor(tok.Muted), s.Padding(4, 8))
 							}
 						}
 					})
@@ -605,7 +605,7 @@ func (a *AppState) renderSidebar() {
 						s.Width(s.Fill),
 						s.Height(26),
 						s.Padding(0, 8),
-						s.Radius(6),
+						s.Radius(rSM),
 						s.Align(s.Center),
 						s.Gap(8),
 						s.Cursor(s.CursorPointer),
@@ -641,7 +641,7 @@ func (a *AppState) renderSidebar() {
 					}).
 					Children(func() {
 						RenderSymbol("trash", 13, a.tokens().Text2, "")
-						ui.Text("回收站").Style(s.FontSize(12.5), s.Grow(1), s.TextColor(func() s.Color {
+						ui.Text("回收站").Style(s.FontSize(fsBody), s.Grow(1), s.TextColor(func() s.Color {
 							if a.navSection.Get() == NavTrash {
 								return a.tokens().TextStrong
 							}
@@ -653,7 +653,7 @@ func (a *AppState) renderSidebar() {
 								return ""
 							}
 							return fmt.Sprintf("%d", len(a.trashItems))
-						}).Style(s.FontSize(11), s.TextColor(func() s.Color { return a.tokens().Muted }))
+						}).Style(s.FontSize(fsMeta), s.TextColor(func() s.Color { return a.tokens().Muted }))
 					})
 			})
 	})
@@ -664,7 +664,7 @@ func (a *AppState) sidebarTagChip(i int, label, tagValue string, onClick func())
 	isActive := ui.NewMemo(func() bool { return a.activeTag.Get() == tagValue })
 	dropOver := ui.NewSignal(false)
 	row := ui.Row().Label("标签 "+label).
-		Style(s.Height(27), s.Width(s.Fill), s.Padding(0, 8), s.Radius(6), s.Align(s.Center), s.Gap(8), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.Hover)), hoverFade).
+		Style(s.Height(27), s.Width(s.Fill), s.Padding(0, 8), s.Radius(rSM), s.Align(s.Center), s.Gap(8), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.Hover)), hoverFade).
 		Style(s.Background(func() s.Color {
 			if dropOver.Get() {
 				return tok.AccentBg
@@ -691,11 +691,11 @@ func (a *AppState) sidebarTagChip(i int, label, tagValue string, onClick func())
 	}
 	row.Children(func() {
 		RenderSymbol("tag", 12.5, s.Hex([]string{"#e56587", "#dda524", "#46aec9"}[i%3]), "")
-		ui.Text(label).Style(s.FontSize(12.5), s.FontWeight(func() s.Weight {
+		ui.Text(label).Style(s.FontSize(fsBody), s.FontWeight(func() s.Weight {
 			if isActive.Get() {
-				return s.Weight(500)
+				return wMedium
 			}
-			return s.Weight(400)
+			return wRegular
 		}), s.TextColor(func() s.Color {
 			if isActive.Get() {
 				return tok.TextStrong
@@ -720,7 +720,7 @@ func (a *AppState) renderLibrarySwitcherPopover() {
 				s.Width(236),
 				s.Padding(6),
 				s.Gap(2),
-				s.Radius(8),
+				s.Radius(rMD),
 				s.Background(tok.Surface),
 				s.BorderWidth(1),
 				s.BorderColor(tok.BorderHi),
@@ -730,14 +730,14 @@ func (a *AppState) renderLibrarySwitcherPopover() {
 			Children(func() {
 				menuItem := func(icon, label string, active bool, fn func()) {
 					ui.Row().
-						Style(s.Width(s.Fill), s.Height(28), s.Padding(0, 8), s.Gap(7), s.Radius(5), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.Hover)), hoverFade).
+						Style(s.Width(s.Fill), s.Height(28), s.Padding(0, 8), s.Gap(7), s.Radius(rSM), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.Hover)), hoverFade).
 						OnClick(func() {
 							a.libraryMenuOpen.Set(false)
 							fn()
 						}).
 						Children(func() {
 							RenderSymbol(icon, 13, tok.Text2, "")
-							ui.Text(label).Style(s.FontSize(12), s.Grow(1), s.SingleLine(true), s.TextColor(tok.Text))
+							ui.Text(label).Style(s.FontSize(fsBody), s.Grow(1), s.SingleLine(true), s.TextColor(tok.Text))
 							if active {
 								RenderSymbol("Check", 12, tok.Accent, "✓")
 							}
@@ -754,7 +754,7 @@ func (a *AppState) renderLibrarySwitcherPopover() {
 
 				if len(a.prefs.RecentLibraries) > 0 {
 					ui.Divider()
-					ui.Text("最近打开的资源库").Style(s.FontSize(10.5), s.TextColor(tok.Muted), s.Padding(3, 8))
+					ui.Text("最近打开的资源库").Style(s.FontSize(fsBadge), s.TextColor(tok.Muted), s.Padding(3, 8))
 					curRoot := ""
 					if a.catalog != nil {
 						curRoot = a.catalog.Root

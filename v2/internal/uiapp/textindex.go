@@ -363,7 +363,7 @@ func (a *AppState) renderTextIndexSettings() {
 		ui.Checkbox(a.textIdxEnabled, "").Label("后台建立图片文字索引")
 	})
 	ui.Column().Style(s.Width(s.Fill), s.Padding(10, 14, 12, 14), s.Gap(8)).Children(func() {
-		ui.Text(a.textIndexSummary).Style(s.FontSize(11.5), s.TextColor(tok.Text2), s.Width(s.Fill))
+		ui.Text(a.textIndexSummary).Style(s.FontSize(fsMeta), s.TextColor(tok.Text2), s.Width(s.Fill))
 		ui.Show(func() bool { return a.textIdxEnabled.Get() && a.textIndex != nil && a.textIdxTotal.Get() > 0 }, func() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 				ui.Show(func() bool { return !a.textIdxPaused.Get() }, func() {

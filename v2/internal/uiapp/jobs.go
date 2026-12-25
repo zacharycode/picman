@@ -229,12 +229,12 @@ func (a *AppState) runBatch(opts imaging.BatchOptions) {
 func (a *AppState) renderJobProgress() {
 	ui.Show(func() bool { return a.jobProgress.Get() != "" }, func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-			ui.Text(a.jobProgress).Style(s.FontSize(11), s.TextColor(func() s.Color { return a.tokens().Accent }))
+			ui.Text(a.jobProgress).Style(s.FontSize(fsMeta), s.TextColor(func() s.Color { return a.tokens().Accent }))
 			ui.Box().Label("取消").Tooltip("处理完当前文件后停止").
-				Style(s.Padding(1, 6), s.Radius(4), s.Cursor(s.CursorPointer), s.Hover(s.Background(a.tokens().Hover)), hoverFade).
+				Style(s.Padding(1, 6), s.Radius(rXS), s.Cursor(s.CursorPointer), s.Hover(s.Background(a.tokens().Hover)), hoverFade).
 				OnClick(a.CancelImageJob).
 				Children(func() {
-					ui.Text("取消").Style(s.FontSize(11), s.TextColor(func() s.Color { return a.tokens().Muted }))
+					ui.Text("取消").Style(s.FontSize(fsMeta), s.TextColor(func() s.Color { return a.tokens().Muted }))
 				})
 		})
 	})
@@ -242,7 +242,7 @@ func (a *AppState) renderJobProgress() {
 
 func (a *AppState) renderJobReport() {
 	a.modalCard(440, func() {
-		ui.Text(fmt.Sprintf("%s：%d 张未完成", a.jobReportTitle, len(a.jobFailures))).Style(s.FontSize(14), s.FontWeight(s.Bold))
+		ui.Text(fmt.Sprintf("%s：%d 张未完成", a.jobReportTitle, len(a.jobFailures))).Style(s.FontSize(fsTitle), s.FontWeight(wSemibold))
 		if a.jobReportDone > 0 {
 			hint(fmt.Sprintf("其余 %d 张已处理完成。以下文件未改动：", a.jobReportDone))
 		} else {
@@ -252,8 +252,8 @@ func (a *AppState) renderJobReport() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 				for _, f := range a.jobFailures {
 					ui.Column().Style(s.Width(s.Fill), s.Gap(1)).Children(func() {
-						ui.Text(f.Name).Style(s.FontSize(12), s.FontWeight(s.Medium), s.SingleLine(true))
-						ui.Text(f.Reason).Style(s.FontSize(11), s.TextColor(func() s.Color { return a.tokens().Muted }))
+						ui.Text(f.Name).Style(s.FontSize(fsBody), s.FontWeight(wMedium), s.SingleLine(true))
+						ui.Text(f.Reason).Style(s.FontSize(fsMeta), s.TextColor(func() s.Color { return a.tokens().Muted }))
 					})
 				}
 			})
